@@ -112,6 +112,8 @@ public:
     bool window_screen_rect(uint64_t window_id, int& left, int& top, int& right, int& bottom) const;
     // Puts an app window into Windows fullscreen or takes it out (as its green button does).
     void set_fullscreen(uint64_t window_id, bool on);
+    // Updates the caret position (in window-local runtime points) used to anchor the host IME candidate window.
+    void set_caret_pos(uint64_t window_id, int32_t local_x, int32_t local_y);
     // Stacks these app windows (bottom first) above WSM's other windows, as macOS stacks them,
     // without moving them above windows of other Windows apps. With `activate`, and a WSM window
     // in the foreground, the last one takes the focus. Nothing changes when WSM's top window is

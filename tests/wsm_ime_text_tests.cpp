@@ -1,4 +1,5 @@
 #include "wsm/compositor.hpp"
+#include "wsm/window_viewport.hpp"
 #include <iostream>
 #include <string>
 
@@ -30,6 +31,14 @@ int main() {
     CHECK(got_wid == 42);
     CHECK(got_text == expected_zh);
 
-    std::cout << "PASS: wide_to_utf8 and InputCallbacks::on_text\n";
+    // Verify runtime_point_to_client in normal (1.5x scale) and fullscreen letterboxed modes
+    int cx = 0, cy = 0;
+    runtime_point_to_client(1200, 900, 800, 600, false, 1.5f, 100, 200, cx, cy);
+    CHECK(cx == 150 && cy == 300);
+
+    runtime_point_to_client(1920, 1080, 1280, 1080, true, 1.0f, 100, 200, cx, cy);
+    CHECK(cx == 420 && cy == 200);
+
+    std::cout << "PASS: wide_to_utf8, InputCallbacks::on_text, and runtime_point_to_client\n";
     return 0;
 }

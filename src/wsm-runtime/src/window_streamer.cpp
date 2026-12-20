@@ -131,6 +131,85 @@ var last = "", n = 0, lastSetup = null, iter = 0;
 var pb = $.NSPasteboard.generalPasteboard, pbKey = null, pbTick = 0;
 function pbText() { var t = pb.stringForType("public.utf8-plain-text"); return (t && !t.isNil()) ? t : null; }
 (function () { var t = pbText(); pbKey = t ? t.length + ":" + t.hash : ""; })();
+var axBound = false;
+try {
+  ObjC.import('ApplicationServices');
+  ObjC.bindFunction('AXIsProcessTrusted', ['bool', []]);
+  ObjC.bindFunction('AXUIElementCreateSystemWide', ['void *', []]);
+  ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['void *', 'id', 'void *']]);
+  ObjC.bindFunction('AXUIElementCopyParameterizedAttributeValue', ['int', ['void *', 'id', 'void *', 'void *']]);
+  ObjC.bindFunction('AXUIElementGetPid', ['int', ['void *', 'void *']]);
+  ObjC.bindFunction('CFCopyDescription', ['id', ['void *']]);
+  ObjC.bindFunction('CFRelease', ['void', ['void *']]);
+  axBound = true;
+} catch (e) {}
+function axDesc(ptr) {
+  var d = $.CFCopyDescription(ptr);
+  if (!d || d.isNil()) return "";
+  var s = ObjC.unwrap(d);
+  d.release;
+  return s || "";
+}
+function parseAxNums(s) {
+  var mx = /x:(-?\d+(?:\.\d+)?)/.exec(s), my = /y:(-?\d+(?:\.\d+)?)/.exec(s);
+  var mw = /w:(-?\d+(?:\.\d+)?)/.exec(s), mh = /h:(-?\d+(?:\.\d+)?)/.exec(s);
+  return {hasXY: !!(mx && my), x: mx ? +mx[1] : 0, y: my ? +my[1] : 0, w: mw ? +mw[1] : 0, h: mh ? +mh[1] : 0};
+}
+var axTick = 0, lastCaret = "";
+function probeCaret() {
+  if (!axBound || !$.AXIsProcessTrusted()) return;
+  var sys = $.AXUIElementCreateSystemWide();
+  if (!sys) return;
+  try {
+    var felRef = Ref();
+    if ($.AXUIElementCopyAttributeValue(sys, $("AXFocusedUIElement"), felRef) !== 0 || !felRef[0]) return;
+    var fel = felRef[0];
+    try {
+      var pidRef = Ref('int');
+      var pid = ($.AXUIElementGetPid(fel, pidRef) === 0) ? pidRef[0] : 0;
+      if (!pid) return;
+      var cx = null, cy = null;
+      var rngRef = Ref();
+      if ($.AXUIElementCopyAttributeValue(fel, $("AXSelectedTextRange"), rngRef) === 0 && rngRef[0]) {
+        var rng = rngRef[0];
+        try {
+          var bRef = Ref();
+          if ($.AXUIElementCopyParameterizedAttributeValue(fel, $("AXBoundsForRange"), rng, bRef) === 0 && bRef[0]) {
+            try {
+              var rc = parseAxNums(axDesc(bRef[0]));
+              if (rc.hasXY) { cx = Math.round(rc.x); cy = Math.round(rc.y + Math.max(rc.h, 16)); }
+            } finally { $.CFRelease(bRef[0]); }
+          }
+        } finally { $.CFRelease(rng); }
+      }
+      if (cx === null) {
+        var roleRef = Ref(), role = "";
+        if ($.AXUIElementCopyAttributeValue(fel, $("AXRole"), roleRef) === 0 && roleRef[0]) {
+          try { role = axDesc(roleRef[0]); } finally { $.CFRelease(roleRef[0]); }
+        }
+        if (role.indexOf("AXTextField") >= 0 || role.indexOf("AXTextArea") >= 0 ||
+            role.indexOf("AXSearchField") >= 0 || role.indexOf("AXComboBox") >= 0) {
+          var posRef = Ref(), szRef = Ref();
+          if ($.AXUIElementCopyAttributeValue(fel, $("AXPosition"), posRef) === 0 && posRef[0]) {
+            try {
+              var p = parseAxNums(axDesc(posRef[0]));
+              var h = 24;
+              if ($.AXUIElementCopyAttributeValue(fel, $("AXSize"), szRef) === 0 && szRef[0]) {
+                try { h = Math.min(Math.max(parseAxNums(axDesc(szRef[0])).h, 18), 40); }
+                finally { $.CFRelease(szRef[0]); }
+              }
+              if (p.hasXY) { cx = Math.round(p.x + 12); cy = Math.round(p.y + h); }
+            } finally { $.CFRelease(posRef[0]); }
+          }
+        }
+      }
+      if (cx !== null && cy !== null) {
+        var sig = pid + " " + cx + " " + cy;
+        if (sig !== lastCaret) { lastCaret = sig; out("X " + sig); }
+      }
+    } finally { $.CFRelease(fel); }
+  } finally { $.CFRelease(sys); }
+}
 while (true) {
   if (++pbTick % 6 == 0) {
     var t = pbText(), key = t ? t.length + ":" + t.hash : "";
@@ -162,6 +241,7 @@ while (true) {
   if (setup !== lastSetup) { out("A " + (setup ? "1" : "0")); lastSetup = setup; }
   var s = r.join(";");
   if (s != last || ++n % 80 == 0) { out("W " + s); last = s; } else out("K");
+  if (++axTick % 4 == 0) { try { probeCaret(); } catch (e) {} }
   // CGWindowListCopyWindowInfo's arrays are never freed in JXA (~3.5 MB a minute, #219): hand over to
   // a fresh reporter every 10 minutes. WSM starts the next one without dropping any window.
   if (++iter >= 12000) { out("R"); break; }
@@ -880,6 +960,32 @@ void WindowStreamer::watch_loop() {
                         last_clip_ = text;
                     }
                     if (on_guest_clipboard_) on_guest_clipboard_(text);
+                } else if (line.rfind("X ", 0) == 0) {
+                    uint32_t cpid = 0;
+                    int sx = 0, sy = 0;
+                    if (std::sscanf(line.c_str() + 2, "%u %d %d", &cpid, &sx, &sy) == 3 && cpid > 0) {
+                        uint64_t target_wid = 0;
+                        int32_t lx = 0, ly = 0;
+                        {
+                            std::lock_guard<std::mutex> lk(mu_);
+                            const GuestWin* best = nullptr;
+                            for (const auto& [wid, g] : wins_) {
+                                if (g.pid != cpid || !app_layer(g.layer)) continue;
+                                const bool contains = sx >= g.x && sx < g.x + g.w && sy >= g.y && sy < g.y + g.h;
+                                if (!best) { best = &g; continue; }
+                                const bool best_contains = sx >= best->x && sx < best->x + best->w && sy >= best->y && sy < best->y + best->h;
+                                if ((contains && !best_contains) || (contains == best_contains && g.z > best->z)) {
+                                    best = &g;
+                                }
+                            }
+                            if (best) {
+                                target_wid = kIdBase | best->wid;
+                                lx = sx - best->x;
+                                ly = sy - best->y;
+                            }
+                        }
+                        if (target_wid != 0) compositor_.set_caret_pos(target_wid, lx, ly);
+                    }
                 } else if (line == "A 1") {
                     setup_detection_known_.store(true);
                     if (!setup_active_.exchange(true)) apply_window_list(kDisconnected);
