@@ -15,16 +15,6 @@ Please search existing [issues](https://github.com/mxhm11cr/WSM/issues) before o
 
 > **Official downloads only:** get WSM from [this repository's Releases page](https://github.com/mxhm11cr/WSM/releases). Do not download WSM installers or repackaged builds from other websites or mirrors.
 
-## New in 0.2.9
-
-- **Mac mode:** open the complete macOS desktop in one window from **Settings > Mac mode**, or keep using separate Mac app windows.
-- **More reliable setup:** handle Recovery's language picker, retry an installation that returns to Recovery, and explain blocked programs or broken runtime entries.
-- **Better desktop integration:** improved title-bar dragging, resizing, rounded corners, menus and non-US keyboard input.
-- **Clearer diagnostics:** one main **logs/wsm.log** with system details, setup stages and errors, plus diagnostic export from **Settings > Help**.
-- **13 interface languages**, including Turkish, and switching between macOS 27 and Tahoe from Settings.
-
-See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update instructions and known issues.
-
 ## See it running
 
 ### iOS Simulator on Windows
@@ -65,7 +55,17 @@ https://github.com/user-attachments/assets/dc418428-faef-4d71-acfd-998a7267f0c0
 
 [Watch the full library video](assets/videos/library.mp4)
 
-For a detailed list of changes, see the [WSM 0.2.9 release notes](docs/RELEASE-0.2.9.md).
+
+
+## New in 0.2.9
+
+- **Mac mode:** open the complete macOS desktop in one window from **Settings > Mac mode**, or keep using separate Mac app windows.
+- **More reliable setup:** handle Recovery's language picker, retry an installation that returns to Recovery, and explain blocked programs or broken runtime entries.
+- **Better desktop integration:** improved title-bar dragging, resizing, rounded corners, menus and non-US keyboard input.
+- **Clearer diagnostics:** one main **logs/wsm.log** with system details, setup stages and errors, plus diagnostic export from **Settings > Help**.
+- **13 interface languages**, including Turkish, and switching between macOS 27 and Tahoe from Settings.
+
+See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update instructions and known issues.
 
 ## Features
 
