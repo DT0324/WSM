@@ -26,6 +26,8 @@ struct WindowSummary {
 
 struct InputCallbacks {
     std::function<void(const proto::InputKeyEvent&)> on_key;
+    // Committed text from a Windows host IME (UTF-8), e.g. Chinese/Japanese/Korean composition.
+    std::function<void(uint64_t window_id, const std::string& utf8_text)> on_text;
     std::function<void(const proto::InputMouseMoveEvent&)> on_mouse_move;
     std::function<void(const proto::InputMouseButtonEvent&)> on_mouse_button;
     std::function<void(const proto::InputScrollEvent&)> on_scroll;
@@ -48,6 +50,9 @@ struct InputCallbacks {
 
 // Translates a Windows VK code to a macOS Carbon/CGKeyCode virtual keycode
 uint32_t vk_to_mac_keycode(uint32_t vk_code) noexcept;
+
+// Converts a UTF-16 string (e.g. from ImmGetCompositionStringW) to UTF-8.
+std::string wide_to_utf8(const std::wstring& w);
 
 class RootlessCompositor {
 public:

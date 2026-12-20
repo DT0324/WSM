@@ -41,6 +41,7 @@ public:
     bool on_mouse_button(const proto::InputMouseButtonEvent& ev);
     bool on_scroll(const proto::InputScrollEvent& ev);
     bool on_key(const proto::InputKeyEvent& ev);
+    bool on_text(uint64_t window_id, const std::string& utf8_text);
     void debug_key(const std::string& qcode);   // diagnostics: a key press through the real input path
     bool on_window_action(const proto::WindowActionEvent& ev);
     // Why an opened app shows no window (#155): "<reason> <detail>" from wsm-app-check.sh, or empty.
@@ -305,6 +306,12 @@ private:
     std::mutex in_mu_;
     std::condition_variable in_cv_;
     std::deque<std::string> in_q_;
+
+    void text_loop();
+    std::mutex text_mu_;
+    std::condition_variable text_cv_;
+    std::deque<std::string> text_q_;
+    std::thread text_thread_;
 
     void* watch_proc_ = nullptr;  // HANDLE of the ssh process
     std::thread watch_thread_, capture_thread_, input_thread_, setup_thread_, menubar_thread_, dump_thread_;

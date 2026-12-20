@@ -792,6 +792,11 @@ int main() {
         if (streamer.on_key(ev)) return;
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputKey, &ev, sizeof(ev));
     };
+    input_cbs.on_text = [&](uint64_t wid, const std::string& text) {
+        if (streamer.on_text(wid, text)) return;
+        guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputText,
+                                text.data(), static_cast<uint32_t>(text.size()));
+    };
     input_cbs.on_mouse_move = [&](const wsm::proto::InputMouseMoveEvent& ev) {
         if (streamer.on_mouse_move(ev)) return;
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputMouseMove, &ev, sizeof(ev));

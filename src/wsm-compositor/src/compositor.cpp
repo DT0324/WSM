@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #include <shellapi.h>
 #include <d3d11.h>
 #include <dxgi1_3.h>
@@ -24,6 +25,7 @@
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dcomp.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "imm32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "propsys.lib")
@@ -99,6 +101,15 @@ struct RestackPayload {
 };
 
 } // namespace
+
+std::string wide_to_utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
 
 uint32_t vk_to_mac_keycode(uint32_t vk) noexcept {
     switch (vk) {
@@ -810,6 +821,9 @@ struct RootlessCompositor::Impl {
                     if (exit) self->toggle_fullscreen(wid);
                     if (consume) return 0;
                 }
+                if (wParam == VK_PROCESSKEY) {
+                    return DefWindowProcW(hwnd, msg, wParam, lParam);
+                }
                 if (self->callbacks.on_key) {
                     proto::InputKeyEvent ev{};
                     ev.window_id = wid;
@@ -821,6 +835,24 @@ struct RootlessCompositor::Impl {
                     self->callbacks.on_key(ev);
                 }
                 return 0;
+            case WM_IME_COMPOSITION:
+                if ((lParam & GCS_RESULTSTR) != 0 && self->callbacks.on_text) {
+                    HIMC himc = ImmGetContext(hwnd);
+                    if (himc) {
+                        LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, nullptr, 0);
+                        if (bytes > 0) {
+                            std::wstring wtext(static_cast<size_t>(bytes) / sizeof(wchar_t), L'\0');
+                            LONG read = ImmGetCompositionStringW(himc, GCS_RESULTSTR, wtext.data(), static_cast<DWORD>(bytes));
+                            if (read > 0) {
+                                wtext.resize(static_cast<size_t>(read) / sizeof(wchar_t));
+                                std::string utf8 = wide_to_utf8(wtext);
+                                if (!utf8.empty()) self->callbacks.on_text(wid, utf8);
+                            }
+                        }
+                        ImmReleaseContext(hwnd, himc);
+                    }
+                }
+                break;
             default:
                 break;
         }

@@ -687,6 +687,7 @@ void WindowStreamer::start() {
     dump_thread_ = std::thread(&WindowStreamer::dump_loop, this);
     vnc_thread_ = std::thread(&WindowStreamer::vnc_loop, this);
     input_thread_ = std::thread(&WindowStreamer::input_loop, this);
+    text_thread_ = std::thread(&WindowStreamer::text_loop, this);
     setup_thread_ = std::thread(&WindowStreamer::setup_assistant_loop, this);
 }
 
@@ -694,6 +695,7 @@ void WindowStreamer::stop() {
     if (!running_.exchange(false)) return;
     if (watch_proc_) TerminateProcess(static_cast<HANDLE>(watch_proc_), 0);
     in_cv_.notify_all();
+    text_cv_.notify_all();
     if (vnc_sock_ != static_cast<uintptr_t>(INVALID_SOCKET)) closesocket(static_cast<SOCKET>(vnc_sock_));
     if (sh_proc_) TerminateProcess(static_cast<HANDLE>(sh_proc_), 0);
     if (vnc_thread_.joinable()) vnc_thread_.join();
@@ -703,6 +705,7 @@ void WindowStreamer::stop() {
     dump_cv_.notify_all();
     if (dump_thread_.joinable()) dump_thread_.join();
     if (input_thread_.joinable()) input_thread_.join();
+    if (text_thread_.joinable()) text_thread_.join();
     if (setup_thread_.joinable()) setup_thread_.join();
 }
 
@@ -2024,6 +2027,44 @@ bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     queue_events(std::string("E{\"type\":\"key\",\"data\":{\"down\":") + (ev.pressed ? "true" : "false") +
                  ",\"key\":{\"type\":\"qcode\",\"data\":\"" + q + "\"}}}");
     return true;
+}
+
+bool WindowStreamer::on_text(uint64_t window_id, const std::string& utf8_text) {
+    if ((window_id & kIdBase) == 0) return false;
+    if (utf8_text.empty() || utf8_text.size() > 65536 || !watching_.load()) return true;
+    {
+        std::lock_guard<std::mutex> lk(text_mu_);
+        text_q_.push_back(utf8_text);
+    }
+    text_cv_.notify_one();
+    return true;
+}
+
+void WindowStreamer::text_loop() {
+    for (;;) {
+        std::string text;
+        {
+            std::unique_lock<std::mutex> lk(text_mu_);
+            text_cv_.wait(lk, [&] { return !running_.load() || !text_q_.empty(); });
+            if (!running_.load()) break;
+            while (!text_q_.empty() && text.size() + text_q_.front().size() <= 65536) {
+                text += text_q_.front();
+                text_q_.pop_front();
+            }
+        }
+        if (text.empty() || !watching_.load()) continue;
+        {
+            std::lock_guard<std::mutex> lk(clip_mu_);
+            last_clip_ = text;
+        }
+        if (quick("printf %s '" + b64_encode(text) + "' | base64 -D | LANG=en_US.UTF-8 pbcopy", nullptr, 5000) == 0) {
+            release_held_input(true);
+            queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
+            queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
+            queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
+            queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
+        }
+    }
 }
 
 void WindowStreamer::debug_key(const std::string& q) {
