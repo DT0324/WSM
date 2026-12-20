@@ -1,19 +1,29 @@
 <p align="center"><img src="assets/branding/wsm-icon.png" width="128" alt="WSM icon"></p>
 <h1 align="center">WSM</h1>
 <p align="center"><strong>Windows Subsystem for macOS</strong><br>Like WSL — but for macOS apps.</p>
-<p align="center"><img src="assets/branding/release-badge.svg" alt="Release 0.2.8"> <img src="assets/branding/platform-badge.svg" alt="Windows x64 and Windows on ARM64"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
+<p align="center"><img src="assets/branding/release-badge.svg" alt="Release 0.2.9"> <img src="assets/branding/platform-badge.svg" alt="Windows x64 and Windows on ARM64"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
 
 WSM brings Mac applications directly to your Windows desktop. Inspired by the app-focused workflow of WSL, it handles macOS setup, startup and background services for you. Open supported Mac apps from WSM, the Start menu or their shortcuts, and use them in individual windows alongside your Windows applications.
 
 After setup, add an app through the WSM library or open a supported Mac installer from File Explorer. WSM integrates app windows with the Windows taskbar, offers Start menu and desktop shortcuts, and provides shared clipboard and Windows drive access. The runtime can pause when idle and resume when needed.
 
-> **Still in development:** WSM 0.2.8 improves experimental macOS 27 startup, Liquid Glass rendering and app window handling, adds 12 interface languages, and includes community fixes for setup, stability, security and shared files. WSM is not yet fully stable: app compatibility and hardware coverage vary. macOS Tahoe remains recommended for Xcode, iOS Simulator and the best overall responsiveness. macOS 27 remains experimental; large-page scrolling and some menus are still slower.
+> **Ready for everyday use:** WSM with macOS Tahoe (26) is generally stable for daily use, including supported Mac apps, Xcode and iOS Simulator. App and hardware compatibility can still vary. **macOS 27 remains experimental** and is still being refined; some workflows, menus and scrolling can be slower.
 
-Please search existing [issues](https://github.com/mxhm11cr/WSM/issues) before opening a new one. Add useful details and diagnostics to an existing report when it matches your problem, rather than posting duplicates or repeated requests for updates. This project is still at the beginning: we need time to investigate, test and improve it. Thank you for giving us room to work and helping with clear, respectful reports.
+Please search existing [issues](https://github.com/mxhm11cr/WSM/issues) before opening a report. If one matches your problem, add your details there. Include the WSM diagnostic report and, for setup problems, the matching logs and screen capture so we can reproduce and investigate it.
 
-[Download 0.2.8](https://github.com/mxhm11cr/WSM/releases/download/v0.2.8/WSM-Setup-0.2.8.exe) · [Getting started](#getting-started) · [Discord](https://discord.gg/xYSAg4SfAJ) · [Features](#features) · [Screenshots](#screenshots) · [Performance](#performance) · [How it works](#how-it-works) · [FAQ](#faq)
+[Download 0.2.9](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe) · [Getting started](#getting-started) · [Discord](https://discord.gg/xYSAg4SfAJ) · [Features](#features) · [Screenshots](#screenshots) · [Performance](#performance) · [How it works](#how-it-works) · [FAQ](#faq)
 
 > **Official downloads only:** get WSM from [this repository's Releases page](https://github.com/mxhm11cr/WSM/releases). Do not download WSM installers or repackaged builds from other websites or mirrors.
+
+## New in 0.2.9
+
+- **Mac mode:** open the complete macOS desktop in one window from **Settings > Mac mode**, or keep using separate Mac app windows.
+- **More reliable setup:** handle Recovery's language picker, retry an installation that returns to Recovery, and explain blocked programs or broken runtime entries.
+- **Better desktop integration:** improved title-bar dragging, resizing, rounded corners, menus and non-US keyboard input.
+- **Clearer diagnostics:** one main **logs/wsm.log** with system details, setup stages and errors, plus diagnostic export from **Settings > Help**.
+- **13 interface languages**, including Turkish, and switching between macOS 27 and Tahoe from Settings.
+
+See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update instructions and known issues.
 
 ## See it running
 
@@ -55,11 +65,12 @@ https://github.com/user-attachments/assets/dc418428-faef-4d71-acfd-998a7267f0c0
 
 [Watch the full library video](assets/videos/library.mp4)
 
-For a detailed list of changes, see the [WSM 0.2.8 release notes](docs/RELEASE-0.2.8.md).
+For a detailed list of changes, see the [WSM 0.2.9 release notes](docs/RELEASE-0.2.9.md).
 
 ## Features
 
 - **Individual app windows** — macOS applications appear alongside Windows applications, with their own taskbar icons.
+- **Mac mode** — optional (Settings > Mac mode): the whole macOS desktop, with its menu bar, Dock and every app, in one resizable window; F11 makes it fullscreen, and **Open** next to it in Settings brings it back after you close it.
 - **Native-style sizing and menus** — resize app windows from their edges; app scaling follows Windows display scaling, and the app's real File, Edit and View menus appear on hover.
 - **Fullscreen apps** — use the green window button, F11 or Alt+Enter; press Esc to return to the previous window size.
 - **App library and installation** — manage apps from WSM or open supported `.dmg`, `.pkg`, and `.app` files.
@@ -93,13 +104,13 @@ These allocations are configured in WSM Settings. Leave enough memory and CPU re
 
 ### Windows on ARM64
 
-`WSM-Setup-0.2.8.exe` also installs on Windows on ARM64, including Snapdragon PCs. WSM runs through Windows' x64 emulation, while the x86-64 macOS guest uses QEMU's TCG software CPU emulation. Setup, first boot and CPU-heavy apps can take several times longer than on an x64 PC using WHPX. Graphics-driver availability remains relevant, and the x86-64 guest retains its app-architecture limitations.
+`WSM-Setup-0.2.9.exe` also installs on Windows on ARM64, including Snapdragon PCs. WSM runs through Windows' x64 emulation, while the x86-64 macOS guest uses QEMU's TCG software CPU emulation. Setup, first boot and CPU-heavy apps can take several times longer than on an x64 PC using WHPX. Graphics-driver availability remains relevant, and the x86-64 guest retains its app-architecture limitations.
 
 The AMD/ARM support changes were developer-tested on an Intel PC; real AMD and ARM64 hardware coverage is still being expanded. Include a WSM diagnostic report when reporting a platform-specific failure.
 
 ### Installation
 
-1. Download [WSM-Setup-0.2.8.exe](https://github.com/mxhm11cr/WSM/releases/download/v0.2.8/WSM-Setup-0.2.8.exe).
+1. Download [WSM-Setup-0.2.9.exe](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe).
 2. Run the installer and choose where to install WSM.
 3. Open WSM and follow the setup wizard to prepare the macOS runtime.
 4. Add a supported app or choose a built-in app from the library, then launch it from WSM or its shortcut.
@@ -229,6 +240,12 @@ WSM's installer and programs are not code-signed yet, so SmartScreen and some an
 ### My GPU is refused, or setup stops at 42 %
 
 macOS's GPU acceleration (reims-vgpu) needs a Vulkan 1.3 driver with a few features older integrated GPUs lack (Intel UHD 6xx, some Iris Xe drivers). WSM then switches to compatible graphics (VMware SVGA, no acceleration) by itself; Settings > Graphics shows which one is in use and switches back.
+
+If macOS Recovery asks for its language before setup can continue, setup answers it in English by itself; leave English selected. If setup still stops at 42 % with "WSM couldn't take control of the macOS installer", report it with `logs/provision.log` and `cache/tmp/prov_screen.ppm` (zipped) from the WSM folder: the picture shows what Recovery was waiting for.
+
+### Setup stays at 58–63 %
+
+macOS can restart into Recovery in the middle of the installation. Setup notices that after about 2 minutes and starts the installation again on the same disk, without downloading macOS again. If it ends in Recovery three times, setup stops with a message; report it with `logs/provision.log` and `logs/last-installer-screen.ppm` (zipped) from the WSM folder.
 
 ### App windows stay black on AMD integrated graphics
 

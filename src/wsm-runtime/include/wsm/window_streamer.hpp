@@ -49,7 +49,7 @@ public:
     int hit_caption(uint64_t window_id, int x, int y);
 
     // Opens an app inside the runtime by bundle identifier (falls back to a path/name).
-    bool launch_app(const std::string& bundle_id_or_path, std::string& err);
+    bool launch_app(const std::string& bundle_id_or_path, std::string& err, const std::string& bundle_path = {});
     // Runs a shell command inside the runtime as the runtime user. Returns exit code.
     int guest_exec(const std::string& command, std::string* out = nullptr, uint32_t timeout_ms = 60000,
                    const std::function<void(const std::string&)>& on_line = {}) const;
@@ -69,6 +69,17 @@ public:
     void mount_share();
     // Reconnects the window watcher now (after the runtime resumes).
     void kick();
+
+    // Desktop mode: the whole macOS screen (menu bar, Dock, desktop and every app window) in one
+    // resizable Windows window, instead of one Windows window per Mac window. Saved in
+    // runtime\config\desktop-mode; switching applies at once, also inside macOS (Dock shown).
+    bool desktop_mode() const noexcept { return desktop_mode_.load(); }
+    void set_desktop_mode(bool on);
+    // Shows the desktop window again after the user closed it (opening an app does too).
+    void show_desktop();
+    // Desktop mode: the Mac apps with a window open (whose windows are all inside the one
+    // desktop window), so the manager can show them as open.
+    std::set<std::string> desktop_app_names() const;
 
     bool watching() const noexcept { return watching_.load(); }
     bool desktop_ready() const noexcept { return watching_ && setup_detection_known_ && !setup_active_; }
@@ -139,9 +150,18 @@ private:
     // The layer a toolbar popup takes (GuestWin::toolbar_popup): macOS's pop-up menu layer, so every
     // !app_layer() path treats it as one.
     static constexpr int kPopupLayer = 101;
+    // Desktop mode's one window: the runtime's whole screen.
+    static constexpr uint32_t kDesktopWid = 0xFFFFFF02u;
+    std::atomic<bool> desktop_mode_{false};
+    std::atomic<bool> desktop_hidden_{false};   // closed by the user, until an app opens or show_desktop()
+    std::set<std::string> desktop_apps_;         // owners of the app windows in the last list (mu_)
+    void apply_desktop_window(bool disconnected);   // caller holds mu_
+    void apply_guest_desktop_profile(bool on);      // Dock and desktop icons inside macOS
+    bool is_desktop(uint64_t host_id) const noexcept { return (host_id & kIdBase) && static_cast<uint32_t>(host_id & 0xFFFFFFFFu) == kDesktopWid; }
     std::atomic<uint64_t> focused_host_id_{0};   // the app window Windows has focused
     std::atomic<int64_t> host_focus_ms_{0};       // when Windows last focused one
     int menubar_x0_ = 0, menubar_x1_ = 0, menubar_h_ = 0;   // app menus in the runtime, points (mu_)
+    int reported_menubar_h_ = 0;                             // exact menu bar height from NSScreen (mu_)
     std::pair<int, int> menubar_off_{0, 0};       // host = runtime + this, for the bar and its menus (mu_)
     uint32_t menubar_pid_ = 0;                     // app whose bar is shown, 0 = hidden (mu_)
     std::atomic<int64_t> menubar_click_ms_{0};
@@ -209,6 +229,7 @@ private:
     std::map<uint32_t, std::pair<int, int>> pid_offset_;  // host = runtime + offset
     uint64_t resize_window_ = 0;                          // edge drag in progress (mu_)
     int64_t resize_end_ms_ = 0;                           // last edge drag ended (mu_)
+    uint32_t resize_resync_wid_ = 0;                      // re-sync host bounds once after drag settles (mu_)
     // Windows sized the window itself (Snap, Maximize, the window menu; #154) or it went into
     // WSM's fullscreen (#150): the Mac window is dragged to the same size inside macOS, one
     // placement at a time, so the picture is the app's own and not a stretched or blank one.
