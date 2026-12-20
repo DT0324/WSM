@@ -124,6 +124,10 @@ void resolve_caret_client(const WindowEntry& e, HWND hwnd, int& cx, int& cy) {
 
 void apply_ime_caret(HWND hwnd, int x, int y) {
     if (!hwnd) return;
+    static thread_local bool in_apply = false;
+    if (in_apply) return;
+    in_apply = true;
+    struct Guard { bool& f; ~Guard() { f = false; } } guard{in_apply};
     RECT cr{};
     GetClientRect(hwnd, &cr);
     const int max_x = (cr.right > 1) ? static_cast<int>(cr.right - 1) : 0;
@@ -910,8 +914,7 @@ struct RootlessCompositor::Impl {
                 return 0;
             case WM_IME_STARTCOMPOSITION:
             case WM_IME_NOTIFY:
-                if (msg == WM_IME_STARTCOMPOSITION ||
-                    wParam == IMN_OPENCANDIDATE || wParam == IMN_CHANGECANDIDATE || wParam == IMN_SETCOMPOSITIONWINDOW) {
+                if (msg == WM_IME_STARTCOMPOSITION || wParam == IMN_OPENCANDIDATE) {
                     int cx = 0, cy = 0;
                     {
                         std::lock_guard<std::recursive_mutex> lock(self->mutex);
