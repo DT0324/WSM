@@ -2474,8 +2474,8 @@ bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
         if (ev.pressed) held_keys_[q] = ev.vk_code;
         else held_keys_.erase(q);
         bool other_held = (held_buttons_ != 0);
-        for (const auto& [k, _] : held_keys_) {
-            if (k != q) { other_held = true; break; }
+        for (const auto& kv : held_keys_) {
+            if (kv.first != q) { other_held = true; break; }
         }
         toggle_mac_ime = shift_tap_.on_key(q, ev.pressed != 0, ev.repeat != 0, now_ms(), host_ime_.load(), other_held);
     }

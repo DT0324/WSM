@@ -79,7 +79,6 @@ struct WindowEntry {
     bool applying = false;       // SetWindowPos from the runtime's own geometry (not a Windows resize)
     bool suppress_escape_release = false;
     bool menu = false;
-    bool menu = false;
     bool scaled = false;         // desktop mode: the whole runtime screen, fitted to the window
     int caret_x = 0;
     int caret_y = 0;
