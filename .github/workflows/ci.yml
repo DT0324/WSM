@@ -2,7 +2,7 @@ name: WSM CI
 
 on:
   push:
-    branches: [main, feat/host-ime-text]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -44,14 +44,5 @@ jobs:
           foreach ($file in @('LICENSE','NOTICE','SECURITY.md','CONTRIBUTING.md','SUPPORT.md','THIRD_PARTY_NOTICES.md','LICENSES/third-party/QEMU-COPYING.txt','LICENSES/third-party/GPL-2.0.txt','LICENSES/third-party/GPL-3.0.txt','LICENSES/third-party/LGPL-3.0.txt')) {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing project notice: $file" }
           }
-      - name: Upload compiled binaries and UI for testing
-        uses: actions/upload-artifact@v4
-        with:
-          name: wsm-ime-dual-mode
-          path: |
-            build/ci/bin/Release/*.exe
-            build/ci/bin/Release/*.dll
-            src/wsm-manager/*
-          if-no-files-found: error
       # These checks do not boot macOS, emulate hardware or validate real app/device behavior.
       # Relevant changes still require manual WSM testing before maintainer approval.
