@@ -24,6 +24,7 @@ target_link_libraries(wsm_fullscreen_tests PRIVATE wsm-compositor)
 add_test(NAME wsm_fullscreen_tests COMMAND wsm_fullscreen_tests)
 
 add_executable(wsm_ime_text_tests wsm_ime_text_tests.cpp)
+target_include_directories(wsm_ime_text_tests PRIVATE ../src/wsm-runtime/include)
 target_link_libraries(wsm_ime_text_tests PRIVATE wsm-compositor)
 add_test(NAME wsm_ime_text_tests COMMAND wsm_ime_text_tests)
 
@@ -57,6 +58,14 @@ add_executable(wsm_host_timezone_tests wsm_host_timezone_tests.cpp)
 target_include_directories(wsm_host_timezone_tests PRIVATE ../src/wsm-runtime/include)
 add_test(NAME wsm_host_timezone_tests COMMAND wsm_host_timezone_tests)
 
+add_executable(wsm_service_port_tests wsm_service_port_tests.cpp)
+target_include_directories(wsm_service_port_tests PRIVATE ../src/wsm-runtime/include)
+add_test(NAME wsm_service_port_tests COMMAND wsm_service_port_tests)
+
 add_executable(wsm_webdav_tests wsm_webdav_tests.cpp)
 target_link_libraries(wsm_webdav_tests PRIVATE wsm-appman ws2_32)
 add_test(NAME wsm_webdav_tests COMMAND wsm_webdav_tests)
+
+add_executable(wsm_event_log_tests wsm_event_log_tests.cpp)
+target_link_libraries(wsm_event_log_tests PRIVATE wsm-core)
+add_test(NAME wsm_event_log_tests COMMAND wsm_event_log_tests)
