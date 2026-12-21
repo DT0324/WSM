@@ -606,6 +606,7 @@ body.dropping .drop-card .arrow { animation-play-state: running; }
 .nav-item.on svg { color: #fff; }
 [data-page="general"] .nav-ico, .nav-ico[data-page="general"]         { --c1: #9aa3b5; --c2: #6c7487; }
 [data-page="macos"] .nav-ico, .nav-ico[data-page="macos"]             { --c1: #4f8cff; --c2: #2b5cf0; }
+[data-page="macmode"] .nav-ico, .nav-ico[data-page="macmode"]         { --c1: #ff6fae; --c2: #e23d84; }
 [data-page="performance"] .nav-ico, .nav-ico[data-page="performance"] { --c1: #ffad3b; --c2: #f27a12; }
 [data-page="devices"] .nav-ico, .nav-ico[data-page="devices"]         { --c1: #39d07a; --c2: #17a557; }
 [data-page="account"] .nav-ico, .nav-ico[data-page="account"]         { --c1: #ffcf3f; --c2: #f0a300; }
