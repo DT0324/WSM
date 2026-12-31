@@ -198,3 +198,29 @@ d9|Instalacija runtimea · $1%
 d10|Oko $1
 d11|Izvješće spremljeno u $1
 d12|Aplikacija: $1
+396|Mac tipkovnica
+397|Ctrl, Alt i tipka Windows rade kao Control, Option i Command, a prečaci poput Alt+Tab idu u macOS dok je Mac prozor aktivan. To je potrebno za VoiceOver. Pritisnite samo desni Ctrl da se prečaci vrate Windowsima.
+398|Zajednički međuspremnik
+399|Tekst kopiran u Windowsima možete zalijepiti u Mac aplikacije i obrnuto.
+400|Što macOS može vidjeti
+401|Sve ostalo na ovom računalu Mac aplikacijama nije dostupno. Datoteke koje povučete na Mac aplikaciju kopiraju se ako njihova mapa nije podijeljena.
+402|Svi diskovi
+403|Odabrane mape
+404|Podijeljene mape
+405|Odaberite mapu ili cijeli disk.
+406|Dodaj mapu…
+407|Samo za čitanje
+408|Mac aplikacije mogu otvoriti vaše Windows datoteke, ali ih ne mogu mijenjati ni brisati.
+409|Još nema mapa: macOS ne vidi nijednu vašu Windows datoteku.
+410|Mac prozori sada koriste Mac tipkovnicu.
+411|Ctrl ponovno radi kao Command.
+412|Međuspremnik se dijeli s macOS-om.
+413|Međuspremnik se više ne dijeli.
+414|Ukloni
+415|Otvaraj Mac aplikacije na
+416|Za računala s više zaslona. Prozori sa zaslona koji odspojite prelaze na onaj koji je ostao.
+417|Zaslon s pokazivačem
+418|Glavni zaslon
+419|Gdje su zadnji put bile
+420|Spremljeno. Vrijedi za sljedeću aplikaciju koju otvorite.
+d48|Mac aplikacije su na tvrdom disku ($1), pa će se sporo pokretati. Na SSD-u se pokreću za nekoliko sekundi.

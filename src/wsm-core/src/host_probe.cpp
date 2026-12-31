@@ -5,7 +5,9 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <cstdlib>
 #include <cstring>
+#include <intrin.h>
 #include <sstream>
 #include <vector>
 
@@ -128,10 +130,15 @@ std::string read_os_version() {
         }
         RegCloseKey(hKey);
     }
-    return product + " (Build " + build + ")";
+    return windows_product_name(product, build) + " (Build " + build + ")";
 }
 
 } // namespace
+
+std::string windows_product_name(std::string product_name, const std::string& build) {
+    if (product_name.rfind("Windows 10", 0) == 0 && std::atoi(build.c_str()) >= 22000) product_name[9] = '1';
+    return product_name;
+}
 
 WhpxCapabilities probe_whpx(bool verify_partition_lifecycle) {
     WhpxCapabilities caps{};
@@ -233,6 +240,16 @@ WhpxCapabilities probe_whpx(bool verify_partition_lifecycle) {
     }
 
     return caps;
+}
+
+bool host_cpu_is_amd() {
+    int r[4]{};
+    __cpuid(r, 0);   // the vendor's name in EBX, EDX, ECX
+    char vendor[13]{};
+    std::memcpy(vendor, &r[1], 4);
+    std::memcpy(vendor + 4, &r[3], 4);
+    std::memcpy(vendor + 8, &r[2], 4);
+    return std::strcmp(vendor, "AuthenticAMD") == 0 || std::strcmp(vendor, "HygonGenuine") == 0;
 }
 
 bool host_is_arm64() {

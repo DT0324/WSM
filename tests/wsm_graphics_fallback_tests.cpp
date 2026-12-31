@@ -90,6 +90,7 @@ int main() {
               .find("Apple's download server") != std::string::npos);
     CHECK(create_failure_text("reims-ctl: https://github.com/acidanthera/OpenCorePkg/releases/download/1.0.8/OpenCore-1.0.8-RELEASE.zip: timeout: connect (gave up)")
               .find("OpenCore from GitHub") != std::string::npos);
+    CHECK(create_failure_text("wsm-default: creating the disk\nreims-ctl: qemu-img failed: \n").find("Install WSM again") != std::string::npos);
     CHECK(create_failure_text("write: No space left on device").find("full") != std::string::npos);
     CHECK(create_failure_text("something else").find("Save a diagnostic report") != std::string::npos);
     // #284: Smart App Control refused reims-util.exe.
@@ -103,6 +104,23 @@ int main() {
     CHECK(wsm::runtime::usable_installer_name("macOS-Tahoe-26.7.3-25G342-offline-installer.img"));
     CHECK(!wsm::runtime::usable_installer_name("macOS-Tahoe-26.7.3-25G342-offline-installer.img.part"));
     CHECK(!wsm::runtime::usable_installer_name("InstallAssistant.img") && !wsm::runtime::usable_installer_name("-offline-installer.img"));
+    // #360: a driver crash during setup, first without macOS's window, then on compatible graphics.
+    {
+        using namespace wsm::runtime;
+        const std::string log = "reims-vgpu: exception 0xc0000005 at atio6axx.dll+0x7453db on reims-vgpu.window; the process ends unless a handler takes it\n";
+        CHECK(gpu_fault_in_log(log) == GpuFault::DriverCrash);
+        const std::string windowed = "graphics = \"reims-vgpu\"\n[extra_env]\nREIMS_VGPU_WINDOW = \"1\"\n";
+        const std::string headless = "graphics = \"reims-vgpu\"\n[extra_env]\nREIMS_VGPU_WINDOW = \"0\"\n";
+        CHECK(setup_crash_fix(GpuFault::DriverCrash, windowed, false) == CrashFix::NoWindow);
+        CHECK(setup_crash_fix(GpuFault::DriverCrash, headless, false) == CrashFix::Compatible);
+        CHECK(setup_crash_fix(GpuFault::DriverCrash, headless, true) == CrashFix::None);   // macOS 27 needs the GPU
+        CHECK(setup_crash_fix(GpuFault::DriverCrash, "graphics = \"vmware-svga\"\n", false) == CrashFix::None);
+        CHECK(setup_crash_fix(GpuFault::None, windowed, false) == CrashFix::None);
+        // #343: the image a runtime was made from.
+        CHECK(toml_installer("name = \"a\"\ninstaller = 'F:\\WSM\\x-offline-installer.img'\r\ncpus = 4\n") == "F:\\WSM\\x-offline-installer.img");
+        CHECK(toml_installer("installer = \"F:\\\\WSM\\\\x.img\"\n") == "F:\\WSM\\x.img");
+        CHECK(toml_installer("installer_kind = \"a\"\n").empty() && toml_installer("").empty());
+    }
     std::cout << "ok\n";
     return 0;
 }

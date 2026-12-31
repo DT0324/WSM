@@ -198,3 +198,4 @@ d9|Installation de l'environnement · $1%
 d10|Environ $1
 d11|Rapport enregistré dans $1
 d12|$1 apps
+d48|Les apps Mac sont sur un disque dur ($1) : elles démarreront lentement. Sur un SSD, elles démarrent en quelques secondes.

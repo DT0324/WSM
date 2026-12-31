@@ -13,6 +13,7 @@
 // inside the runtime show whatever is on top there; the macOS menu bar is not mirrored yet.
 #include "wsm/compositor.hpp"
 #include "wsm/ime_mode.hpp"
+#include "wsm/window_placement.hpp"
 #include "wsm/protocol.hpp"
 
 #include <atomic>
@@ -47,6 +48,8 @@ public:
     bool on_window_action(const proto::WindowActionEvent& ev);
     // Why an opened app shows no window (#155): "<reason> <detail>" from wsm-app-check.sh, or empty.
     std::string check_app(const std::string& bundle_path);
+    // macOS is at its login window and refuses the password WSM saved (changed inside macOS, #361).
+    bool password_rejected() const noexcept { return password_rejected_.load(); }
     // Empty title-bar area (uniform pixels near the top) drags natively on Windows.
     int hit_caption(uint64_t window_id, int x, int y);
 
@@ -67,7 +70,10 @@ public:
     void set_guest_clipboard(const std::string& text);
     // The Windows drives in macOS at ~/Windows (WebDavServer's URL); mounted each time the runtime
     // comes up, unmounted when switched off. Safe to call any time.
-    void set_share(const std::string& url, bool on);
+    // `remount` drops macOS's current mount first, so Finder shows what is shared now.
+    void set_share(const std::string& url, bool on, bool remount = false);
+    // Whether macOS sees this Windows path through the share; dropped files it doesn't are copied in.
+    void set_share_covers(std::function<bool(const std::wstring&)> f) { share_covers_ = std::move(f); }
     void mount_share();
     // Reconnects the window watcher now (after the runtime resumes).
     void kick();
@@ -75,6 +81,14 @@ public:
     // Desktop mode: the whole macOS screen (menu bar, Dock, desktop and every app window) in one
     // resizable Windows window, instead of one Windows window per Mac window. Saved in
     // runtime\config\desktop-mode; switching applies at once, also inside macOS (Dock shown).
+    // Mac keyboard (#342, #187): Ctrl, Alt and the Windows key are Control, Option and Command, as they
+    // lie on the keyboard, and Windows' own shortcuts reach macOS while a Mac window has the focus.
+    // Off (the default): Ctrl is Command and the Windows key Control. runtime\config\mac-keyboard.
+    bool mac_keyboard() const noexcept { return mac_keyboard_.load(); }
+    void set_mac_keyboard(bool on);
+    // Which monitor Mac apps (and Mac mode's window) open on (window_placement.hpp).
+    OpenOn open_on() const noexcept { return open_on_.load(); }
+    void set_open_on(OpenOn on);
     bool desktop_mode() const noexcept { return desktop_mode_.load(); }
     void set_desktop_mode(bool on);
     // Input method mode: false (default) detaches Windows IME and toggles macOS input sources on
@@ -159,6 +173,15 @@ private:
     // Desktop mode's one window: the runtime's whole screen.
     static constexpr uint32_t kDesktopWid = 0xFFFFFF02u;
     std::atomic<bool> desktop_mode_{false};
+    std::atomic<bool> mac_keyboard_{false};
+    std::atomic<OpenOn> open_on_{OpenOn::Pointer};
+    std::map<std::string, std::pair<int, int>> places_;   // bundle -> last Windows position, points (mu_)
+    bool places_changed_ = false;                         // mu_
+    // The monitor new windows open on, in pixels.
+    Monitor opening_monitor() const;
+    void save_places();
+    // After a monitor was unplugged or rearranged: windows left where no monitor is come back.
+    void rescue_windows(const std::vector<Monitor>& monitors);
     std::atomic<bool> desktop_hidden_{false};   // closed by the user, until an app opens or show_desktop()
     std::set<std::string> desktop_apps_;         // owners of the app windows in the last list (mu_)
     void apply_desktop_window(bool disconnected);   // caller holds mu_
@@ -211,6 +234,7 @@ private:
 
     std::atomic<bool> running_{false};
     std::atomic<bool> watching_{false};
+    std::atomic<bool> password_rejected_{false};
     std::atomic<bool> setup_active_{false};
     std::atomic<bool> setup_detection_known_{false};
     std::atomic<bool> setup_needs_attention_{false};
@@ -299,6 +323,7 @@ private:
     std::mutex share_mu_;
     std::string share_url_;
     bool share_on_ = false;
+    std::function<bool(const std::wstring&)> share_covers_;
     std::mutex clip_mu_;
     std::string last_clip_;
     std::mutex sh_mu_;

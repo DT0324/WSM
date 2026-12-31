@@ -5,6 +5,7 @@
 #include <iostream>
 
 namespace fs = std::filesystem;
+DWORD exit_code = 0;   // of the last run
 bool run(const fs::path& bash, const fs::path& script) {
     std::wstring command = L"\"" + bash.wstring() + L"\" \"" + script.wstring() + L"\"";
     STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
@@ -12,6 +13,7 @@ bool run(const fs::path& bash, const fs::path& script) {
     const auto wait = WaitForSingleObject(pi.hProcess, 15000);
     if (wait != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
     DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+    exit_code = code;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     return wait == WAIT_OBJECT_0 && code == 0;
 }
@@ -36,10 +38,19 @@ int main(int argc, char** argv) {
     bad[first] = bad[first] == 'A' ? 'B' : 'A';
     write_harness(bad);
     if (run(argv[1], harness) || fs::exists(marker) || !fs::exists(error_log)) return 4;
+    // Setup types it again only when it can tell wrong keystrokes from an installer that failed.
+    if (exit_code != wsm::runtime::kGarbledTransfer) return 7;
     bad = transfer;
     bad.erase(first, 1);
     write_harness(bad);
     if (run(argv[1], harness) || fs::exists(marker) || fs::file_size(error_log) == 0) return 5;
+    if (exit_code != wsm::runtime::kGarbledTransfer) return 8;
+    // Less to type, the same script.
+    const auto small = wsm::runtime::compact_shell_script("#!/bin/sh\n# note\n\nif true; then\n    # inner\n    printf ok > " +
+        wsm::runtime::guest_shell_quote(marker.generic_string()) + " # tail\n\tfi");
+    if (small != "#!/bin/sh\nif true; then\nprintf ok > " + wsm::runtime::guest_shell_quote(marker.generic_string()) + " # tail\nfi\n") return 9;
+    write_harness(wsm::runtime::recovery_script_transfer(small, target.generic_string()));
+    if (!run(argv[1], harness) || !fs::exists(marker)) return 10;
     if (base.parent_path() != fs::current_path() || base.filename().string().rfind("wsm-transfer-test-", 0) != 0) return 6;
     fs::remove_all(base);
     std::cout << "PASS: long script transferred exactly; corrupt/truncated input never executes; preparation errors captured\n";

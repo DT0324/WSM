@@ -6,8 +6,10 @@
 // ~/Windows: ~/Windows/C is C:\, ~/Windows/D is D:\ ... Every request must carry a random token
 // as the first path segment; nothing else on the PC can guess it. macOS's AppleDouble ("._*")
 // and .DS_Store files are accepted and dropped, so they never litter the Windows drives.
+#include "wsm/share_scope.hpp"
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -22,6 +24,9 @@ public:
     void stop();
     void set_enabled(bool on) { enabled_.store(on); }   // off: every request gets 403
     bool enabled() const { return enabled_.load(); }
+    // What macOS may see and change (#337); applies to the next request.
+    void set_scope(ShareScope scope) { std::lock_guard<std::mutex> l(scope_mu_); scope_ = std::move(scope); }
+    ShareScope scope() const { std::lock_guard<std::mutex> l(scope_mu_); return scope_; }
     // What macOS mounts.
     std::string guest_url() const { return "http://10.0.2.2:" + std::to_string(port_) + "/" + token_ + "/"; }
 
@@ -29,6 +34,8 @@ private:
     void accept_loop();
     void serve(uintptr_t sock);
 
+    mutable std::mutex scope_mu_;
+    ShareScope scope_;
     uint16_t port_;
     std::string token_;
     uintptr_t listen_ = ~static_cast<uintptr_t>(0);

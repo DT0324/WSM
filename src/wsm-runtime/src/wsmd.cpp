@@ -170,6 +170,26 @@ std::string extract_http_body(const std::string& req) {
     return req.substr(pos + 4);
 }
 
+// The sizes of this PC's monitors that macOS' screen can have, the main one's first ("2560x1440").
+std::vector<std::string> monitor_sizes() {
+    std::vector<std::string> out;
+    DISPLAY_DEVICEW d{};
+    d.cb = sizeof(d);
+    for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &d, 0); ++i) {
+        DEVMODEW m{};
+        m.dmSize = sizeof(m);
+        if ((d.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && EnumDisplaySettingsW(d.DeviceName, ENUM_CURRENT_SETTINGS, &m) &&
+            m.dmPelsWidth >= 1024 && m.dmPelsWidth <= 7680 && m.dmPelsHeight >= 720 && m.dmPelsHeight <= 4320) {
+            const std::string size = std::to_string(m.dmPelsWidth) + "x" + std::to_string(m.dmPelsHeight);
+            if (std::find(out.begin(), out.end(), size) == out.end())
+                out.insert(d.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE ? out.begin() : out.end(), size);
+        }
+        d = {};
+        d.cb = sizeof(d);
+    }
+    return out;
+}
+
 std::string pick_storage_folder(const wchar_t* title = L"Choose a drive or folder for the macOS runtime") {
     std::string result;
     std::thread dialog([&] {
@@ -463,8 +483,9 @@ std::string system_summary(const std::string& root) {
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     r << "WSM " << wsm::kWsmVersion << " (built " << __DATE__ << " " << __TIME__ << ")\n";
     r << "WSM folder: " << root << "\n";
-    r << "Windows: " << reg_text(HKEY_LOCAL_MACHINE, nt, "ProductName") << " " << reg_text(HKEY_LOCAL_MACHINE, nt, "DisplayVersion")
-      << ", build " << reg_text(HKEY_LOCAL_MACHINE, nt, "CurrentBuildNumber") << "." << reg_text(HKEY_LOCAL_MACHINE, nt, "UBR")
+    const std::string build = reg_text(HKEY_LOCAL_MACHINE, nt, "CurrentBuildNumber");
+    r << "Windows: " << wsm::core::windows_product_name(reg_text(HKEY_LOCAL_MACHINE, nt, "ProductName"), build) << " " << reg_text(HKEY_LOCAL_MACHINE, nt, "DisplayVersion")
+      << ", build " << build << "." << reg_text(HKEY_LOCAL_MACHINE, nt, "UBR")
       << (wsm::core::host_is_arm64() ? ", ARM64" : ", x64") << "\n";
     const std::string outer_vm = wsm::runtime::windows_vm_product();
     r << "Windows in a virtual machine: " << (outer_vm.empty() ? "no" : outer_vm) << "\n";
@@ -992,6 +1013,8 @@ int main() {
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::InputScroll, &ev, sizeof(ev));
     };
     input_cbs.on_window_action = [&](const wsm::proto::WindowActionEvent& ev) {
+        // What was copied in Windows just before is there when the user pastes in the Mac app.
+        if (ev.action == static_cast<uint32_t>(wsm::proto::WindowActionKind::Focus)) clipboard.flush();
         if (streamer.on_window_action(ev)) return;
         guest_bridge.send_frame(wsm::proto::Channel::Window, wsm::proto::MsgType::WindowAction, &ev, sizeof(ev));
     };
@@ -1035,6 +1058,8 @@ int main() {
     compositor.set_host_ime(streamer.host_ime());
 
     // Shared clipboard: Windows <-> the Mac apps (text).
+    const std::string clipboard_off_file = wsm_root + "\\runtime\\config\\clipboard-off";
+    clipboard.set_enabled(!std::filesystem::exists(clipboard_off_file));
     clipboard.start([&](const std::string& text) { streamer.set_guest_clipboard(text); });
     streamer.set_on_guest_clipboard([&](const std::string& text) { clipboard.set_host_text(text); });
 
@@ -1063,9 +1088,15 @@ int main() {
     }
     wsm::runtime::WebDavServer share(17422, share_token);
     const std::string share_off_file = wsm_root + "\\runtime\\config\\share-off";
+    const std::string share_scope_file = wsm_root + "\\runtime\\config\\share-scope.txt";
     {
         std::string serr;
         bool on = !std::filesystem::exists(share_off_file);
+        std::ifstream scope_in(share_scope_file);
+        share.set_scope(wsm::runtime::ShareScope::load(scope_in));
+        streamer.set_share_covers([&share](const std::wstring& path) {
+            return share.scope().access(path) == wsm::runtime::ShareScope::Access::Inside;
+        });
         share.set_enabled(on);
         if (share.start(serr)) streamer.set_share(share.guest_url(), on);
         else std::fprintf(stderr, "[wsmd] Windows drives not shared: %s\n", serr.c_str());
@@ -1443,6 +1474,9 @@ int main() {
 
     std::cout << "[wsmd] WSM Runtime Daemon listening on http://127.0.0.1:17421\n";
 
+    // Only now: with the port, this is the only wsmd, so no other one's setup is running.
+    provisioner.clear_stale_lock(runtime.status().pid != 0);
+
     std::atomic<int> tray_request{-1};
     wsm::runtime::TrayIcon tray;
     tray.start([&](wsm::runtime::TrayAction action) { tray_request.store(static_cast<int>(action)); });
@@ -1624,6 +1658,7 @@ int main() {
                             "Move the installer to a folder with a plain name, such as C:\\WSM-Installers, and choose it there.";
                 } else {
                     std::ofstream(wsm_root + "\\runtime\\config\\installer-path.txt", std::ios::binary | std::ios::trunc) << selected << "\n";
+                    std::filesystem::remove(wsm_root + "\\runtime\\config\\installer-damaged", ec);   // their choice again
                     resp = http_response(200, "OK", "{\"ok\":true}");
                 }
             }
@@ -1677,7 +1712,7 @@ int main() {
         } else if (method == "GET" && path == "/ui/setup.js") {
             resp = http_response(200, "OK", read_file_text(ui_dir + "\\setup.js"), "application/javascript; charset=utf-8");
         } else if (method == "GET" && path == "/api/apps/icon") {
-            std::string id = query.rfind("id=", 0) == 0 ? url_decode(query.substr(3)) : "";
+            std::string id = query.rfind("id=", 0) == 0 ? url_decode(query.substr(3, query.find('&') - 3)) : "";  // the UI appends &t= / &ready=1 to reload
             wsm::runtime::AppBundleInfo info;
             std::string png;
             if (!id.empty() && apps.find(id, info)) png = icon_png_cached(wsm_root, info);
@@ -1701,8 +1736,48 @@ int main() {
         } else if (method == "GET" && path == "/api/health") {
             resp = http_response(200, "OK", "{\"status\":\"ok\",\"version\":\"0.1.0\",\"service\":\"wsmd\"}");
         } else if (method == "GET" && path == "/api/share") {
+            const auto scope = share.scope();
+            std::string folders;
+            for (const auto& f : scope.folders) folders += (folders.empty() ? "\"" : ",\"") + json_escape_str(wsm::runtime::ShareScope::utf8(f)) + "\"";
             resp = http_response(200, "OK", std::string("{\"enabled\":") + (share.enabled() ? "true" : "false") +
-                                 ",\"mac_path\":\"~/Windows\"}");
+                                 ",\"mode\":\"" + (!share.enabled() ? "off" : scope.all ? "all" : "selected") +
+                                 "\",\"read_only\":" + (scope.read_only ? "true" : "false") + ",\"folders\":[" + folders +
+                                 "],\"mac_path\":\"~/Windows\"}");
+        } else if (method == "POST" && (path == "/api/share/scope" || path == "/api/share/add" || path == "/api/share/remove")) {
+            // What macOS gets (#337). scope: "all", "selected", "read-only" or "read-write"; add asks for
+            // a folder; remove takes one of the listed folders.
+            const std::string body = extract_http_body(req);
+            auto scope = share.scope();
+            bool ok = true, cancelled = false;
+            if (path == "/api/share/scope") {
+                if (body == "all" || body == "selected") scope.all = body == "all";
+                else if (body == "read-only" || body == "read-write") scope.read_only = body == "read-only";
+                else ok = false;
+            } else if (path == "/api/share/add") {
+                const std::string picked = pick_storage_folder(L"Choose a folder to share with macOS");
+                const std::wstring folder = std::filesystem::u8path(picked).wstring();
+                cancelled = picked.empty();
+                ok = !cancelled && folder.size() >= 3 && folder[1] == L':';   // no network path: ~/Windows has drives only
+                if (ok && scope.folders.size() < 64 && !scope.is_shared_folder(folder)) scope.folders.push_back(folder);
+            } else {
+                const auto gone = std::remove_if(scope.folders.begin(), scope.folders.end(), [&](const std::wstring& f) { return wsm::runtime::ShareScope::utf8(f) == body; });
+                ok = gone != scope.folders.end();
+                scope.folders.erase(gone, scope.folders.end());
+            }
+            if (ok) {
+                const std::string saved = scope.text();
+                std::ofstream out(share_scope_file, std::ios::binary | std::ios::trunc);
+                out << saved;
+                out.close();
+                ok = static_cast<bool>(out);
+            }
+            if (ok) {
+                share.set_scope(scope);
+                if (share.enabled()) streamer.set_share(share.guest_url(), true, true);
+            }
+            resp = ok ? http_response(200, "OK", "{\"ok\":true}")
+                 : cancelled ? http_response(200, "OK", "{\"ok\":false,\"cancelled\":true}")
+                 : http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"WSM couldn't change what macOS can see. Choose a folder on a drive of this PC.\"}");
         } else if (method == "POST" && path == "/api/share") {
             // Body "on" / "off": the Windows drives in Mac apps.
             bool on = extract_http_body(req).find("on") != std::string::npos;
@@ -1840,6 +1915,33 @@ int main() {
                 streamer.set_host_ime(value == "on");
                 resp = http_response(200, "OK", "{\"ok\":true}");
             } else resp = http_response(400, "Bad Request", "{\"ok\":false}");
+        } else if (method == "GET" && path == "/api/settings/open-on") {
+            resp = http_response(200, "OK", std::string("{\"value\":\"") + wsm::runtime::open_on_name(streamer.open_on()) + "\"}");
+        } else if (method == "POST" && path == "/api/settings/open-on") {
+            const std::string value = extract_http_body(req);
+            if (value == "pointer" || value == "main" || value == "last") {
+                streamer.set_open_on(wsm::runtime::open_on_of(value));
+                resp = http_response(200, "OK", "{\"ok\":true}");
+            } else resp = http_response(400, "Bad Request", "{\"ok\":false}");
+        } else if (method == "GET" && path == "/api/settings/mac-keyboard") {
+            resp = http_response(200, "OK", std::string("{\"enabled\":") + (streamer.mac_keyboard() ? "true" : "false") + "}");
+        } else if (method == "POST" && path == "/api/settings/mac-keyboard") {
+            const std::string value = extract_http_body(req);
+            if (value == "on" || value == "off") {
+                streamer.set_mac_keyboard(value == "on");
+                resp = http_response(200, "OK", "{\"ok\":true}");
+            } else resp = http_response(400, "Bad Request", "{\"ok\":false}");
+        } else if (method == "GET" && path == "/api/settings/clipboard") {
+            resp = http_response(200, "OK", std::string("{\"enabled\":") + (clipboard.enabled() ? "true" : "false") + "}");
+        } else if (method == "POST" && path == "/api/settings/clipboard") {
+            const std::string value = extract_http_body(req);
+            if (value == "on" || value == "off") {
+                std::error_code cec;
+                if (value == "on") std::filesystem::remove(clipboard_off_file, cec);
+                else std::ofstream(clipboard_off_file) << "off\n";
+                clipboard.set_enabled(value == "on");
+                resp = http_response(200, "OK", "{\"ok\":true}");
+            } else resp = http_response(400, "Bad Request", "{\"ok\":false}");
         } else if (method == "POST" && path == "/api/desktop/open") {
             // Desktop mode's window, started or resumed like an app.
             std::string start_err;
@@ -1907,22 +2009,25 @@ int main() {
                 resp = http_response(400, "Bad Request", "{\"ok\":false,\"error\":\"" + json_escape_str(res_err) + "\"}");
             }
         } else if (method == "GET" && path == "/api/settings/display") {
-            // Native mode follows the primary Windows display whenever macOS starts.
+            // The Mac screen's size (#165). Mac windows can be at most this big, and macOS draws
+            // a sharp HiDPI desktop on its own from 3840 pixels wide.
             DEVMODEW dm{}; dm.dmSize = sizeof(dm);
             EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm);
-            resp = http_response(200, "OK", "{\"resolution\":\"" + runtime.display_resolution() +
-                                 "\",\"native_mode\":" + (runtime.display_native_mode() ? "true" : "false") +
-                                 ",\"host_width\":" + std::to_string(dm.dmPelsWidth) +
-                                 ",\"host_height\":" + std::to_string(dm.dmPelsHeight) + "}");
+            std::string screens;
+            for (const auto& s : monitor_sizes()) screens += (screens.empty() ? "\"" : ",\"") + s + "\"";
+            resp = http_response(200, "OK", "{\"resolution\":\"" + runtime.display_resolution() + "\",\"host_width\":" +
+                                 std::to_string(dm.dmPelsWidth) + ",\"host_height\":" + std::to_string(dm.dmPelsHeight) + ",\"screens\":[" + screens + "]}");
         } else if (method == "POST" && path == "/api/settings/display") {
-            // Fixed-size override catalog, including ultrawide and super-ultrawide modes.
-            static const char* kSizes[] = {"1280x720", "1600x900", "1920x1080", "2560x1440", "3200x1800", "3840x2160",
-                                           "1280x800", "1440x900", "1680x1050", "1920x1200", "2560x1600", "2880x1800", "3840x2400",
-                                           "2560x1080", "3440x1440", "3840x1600", "3840x1080", "5120x1440"};
+            // 16:9, 16:10 and ultrawide sizes (#329, #221); smaller ones let Mac mode (#223) fill a small
+            // monitor. The sizes of this PC's own monitors are always choices, up to 8K.
+            static const char* kSizes[] = {"1280x720", "1280x800", "1440x900", "1600x900", "1680x1050", "1920x1080",
+                                           "1920x1200", "2560x1440", "2560x1600", "2880x1800", "3200x1800", "3840x2160", "3840x2400",
+                                           "2560x1080", "3440x1440", "3840x1080", "3840x1600", "5120x1440", "5120x2160"};
             const std::string want = extract_http_body(req);
+            const auto screens = monitor_sizes();
+            const bool host_size = std::find(screens.begin(), screens.end(), want) != screens.end();
             std::string disp_err;
-            if (want != "native" && std::find(std::begin(kSizes), std::end(kSizes), want) == std::end(kSizes))
-                disp_err = "Choose a supported aspect ratio and screen size.";
+            if (!host_size && std::find(std::begin(kSizes), std::end(kSizes), want) == std::end(kSizes)) disp_err = "Choose one of the listed screen sizes.";
             if (disp_err.empty() && runtime.set_display_resolution(want, disp_err)) {
                 const bool running = runtime.status().pid != 0;
                 resp = http_response(200, "OK", std::string("{\"ok\":true,\"restart_needed\":") + (running ? "true" : "false") + "}");
@@ -2287,6 +2392,10 @@ int main() {
                     msg = macos27_builder.busy() && runtime.is_macos27()
                         ? info.name + " isn't in macOS 27 yet. WSM is bringing your apps over from macOS 26; Settings > macOS shows how far it is."
                         : info.name + " is no longer installed in macOS. Add it again.";
+                else if (reason == "login" && streamer.password_rejected())
+                    msg = "macOS can't sign in, so " + info.name + " can't open: its password isn't the one WSM saved. Enter the password you use in macOS in "
+                          "Settings > Runtime password > Change.";
+                else if (reason == "login") msg = "macOS isn't signed in yet, so " + info.name + " can't open. WSM signs in by itself, which can take a few minutes. Try again after that.";
                 else if (reason == "unknown") msg = info.name + " didn't open a window. It may still be starting; try opening it again.";
                 if (!msg.empty() && reason != "running")
                     wsm::core::log_event(wsm_root, wsm::core::LogLevel::Warn, "apps", reason + ": " + msg + (detail.empty() ? "" : " [" + detail + "]"));

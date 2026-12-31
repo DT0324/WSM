@@ -4,24 +4,33 @@
   const tableOf = (loc) => {
     if (!maps[loc]) {
       const m = new Map();
-      KEYS.forEach((k, i) => m.set(k.trim(), TABLES[loc][i].trim()));
+      KEYS.forEach((k, i) => { if (TABLES[loc][i]) m.set(k.trim(), TABLES[loc][i].trim()); });
       maps[loc] = m;
     }
     return maps[loc];
   };
   let locale = "en";
+  const lookup = (text) => {
+    const m = tableOf(locale);
+    if (m.has(text)) return m.get(text);
+    for (let i = 0; i < PATTERNS.length; i++)
+      if (PATTERNS[i].test(text) && DYNAMIC[locale][i]) return text.replace(PATTERNS[i], DYNAMIC[locale][i]);
+    return null;
+  };
   const translate = (value) => {
     if (locale === "en" || !TABLES[locale]) return value;
     const leading = value.match(/^\s*/)[0];
     const body = value.trim();
     const trailing = body ? value.match(/\s*$/)[0] : "";
     if (!body) return value;
-    const m = tableOf(locale);
-    if (m.has(body)) return leading + m.get(body) + trailing;
-    for (let i = 0; i < PATTERNS.length; i++)
-      if (PATTERNS[i].test(body)) return leading + body.replace(PATTERNS[i], DYNAMIC[locale][i]) + trailing;
-    return value;
+    const direct = lookup(body);
+    if (direct !== null) return leading + direct + trailing;
+    // Text right after a link starts with the end of the sentence before it (". WSM downloads …").
+    const after = body.match(/^([.,;:]\s+)([\s\S]+)$/);
+    const rest = after && lookup(after[2]);
+    return rest ? leading + after[1] + rest + trailing : value;
   };
+  window.wsmTranslate = translate;
 
   const textSource = new WeakMap();
   const textRendered = new WeakMap();

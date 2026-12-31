@@ -198,3 +198,4 @@ d9|Laufzeitumgebung wird installiert · $1%
 d10|Etwa $1
 d11|Bericht gespeichert unter $1
 d12|$1 Apps
+d48|Mac-Apps liegen auf einer Festplatte ($1), daher starten sie langsam. Auf einer SSD starten sie in Sekunden.

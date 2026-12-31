@@ -198,3 +198,4 @@ d9|Instalando el entorno · $1%
 d10|Unos $1
 d11|Informe guardado en $1
 d12|$1 apps
+d48|Las apps de Mac están en un disco duro ($1), así que arrancarán despacio. En un SSD arrancan en segundos.

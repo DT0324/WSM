@@ -42,7 +42,7 @@ RuntimeHost::RuntimeHost(std::string root, std::string vm) : root_(std::move(roo
 }
 
 int RuntimeHost::reims(const std::string& args, std::string* out) const {
-    SetEnvironmentVariableA("XDG_DATA_HOME", (root_ + "\\runtime").c_str());
+    SetEnvironmentVariableA("XDG_DATA_HOME", reims_data_home(root_).c_str());
     SetEnvironmentVariableA("XDG_CACHE_HOME", (root_ + "\\cache").c_str());
     if (args.rfind("start ", 0) == 0) wsm::core::keep_previous_run_logs(root_, vm_dir_);
     std::string cmd = "\"" + reims_ctl_ + "\" " + args;
@@ -150,6 +150,7 @@ bool RuntimeHost::ensure_running(std::string& err, uint64_t* took_ms) {
         }
         return done();
     }
+    if (err = qemu_folder_problem(root_); !err.empty()) return false;
     std::lock_guard<std::mutex> l(mu_);
     // A PID may now belong to another program. Preserve its file for diagnostics, and
     // never let a stale PID prevent startup or cause an unrelated process to be stopped.
@@ -161,21 +162,6 @@ bool RuntimeHost::ensure_running(std::string& err, uint64_t* took_ms) {
         std::error_code ec;
         fs::rename(vm_dir_ + "\\qemu.pid", vm_dir_ + "\\qemu.pid.stale-" + std::to_string(GetTickCount64()), ec);
         if (ec) { err = "WSM couldn't preserve the stale runtime process record."; return false; }
-    }
-    // Native mode follows the current Windows display each time the Mac boots. A missing
-    // preference file intentionally means native, including for existing installations.
-    if (display_native_mode()) {
-        DEVMODEW dm{}; dm.dmSize = sizeof(dm);
-        if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
-            dm.dmPelsWidth >= 1024 && dm.dmPelsWidth <= 7680 &&
-            dm.dmPelsHeight >= 720 && dm.dmPelsHeight <= 4320 &&
-            static_cast<uint64_t>(dm.dmPelsWidth) * dm.dmPelsHeight <= 33554432ull) {
-            const std::string native = std::to_string(dm.dmPelsWidth) + "x" + std::to_string(dm.dmPelsHeight);
-            if (reims("set " + vm_ + " --resolution " + native + " --env REIMS_VGPU_HEADLESS_MODE=" + native) != 0) {
-                err = "WSM couldn't apply this PC's screen size to macOS.";
-                return false;
-            }
-        }
     }
     apply_profile();
     ensure_free_ssh_port();
@@ -241,37 +227,11 @@ std::string RuntimeHost::display_resolution() const {
     return "1920x1080";
 }
 
-bool RuntimeHost::display_native_mode() const {
-    std::ifstream mode(vm_dir_ + "\\wsm-display-mode");
-    std::string value;
-    std::getline(mode, value);
-    return value != "override";
-}
-
 bool RuntimeHost::set_display_resolution(const std::string& resolution, std::string& err) {
     if (!fs::exists(vm_dir_ + "\\vm.toml")) { err = "The macOS runtime isn't installed."; return false; }
     if (fs::exists(root_ + "\\runtime\\config\\setup-running")) { err = "macOS is still being set up."; return false; }
     std::lock_guard<std::mutex> l(mu_);
-    const bool native_mode = resolution == "native";
-    std::string target = resolution;
-    if (native_mode) {
-        DEVMODEW dm{}; dm.dmSize = sizeof(dm);
-        if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) ||
-            dm.dmPelsWidth < 1024 || dm.dmPelsWidth > 7680 ||
-            dm.dmPelsHeight < 720 || dm.dmPelsHeight > 4320 ||
-            static_cast<uint64_t>(dm.dmPelsWidth) * dm.dmPelsHeight > 33554432ull) {
-            err = "This PC's screen size isn't supported.";
-            return false;
-        }
-        target = std::to_string(dm.dmPelsWidth) + "x" + std::to_string(dm.dmPelsHeight);
-    }
-    if (reims("set " + vm_ + " --resolution " + target + " --env REIMS_VGPU_HEADLESS_MODE=" + target) != 0) {
-        err = "WSM couldn't save the Mac screen size.";
-        return false;
-    }
-    std::ofstream mode(vm_dir_ + "\\wsm-display-mode", std::ios::trunc);
-    mode << (native_mode ? "native" : "override") << "\n";
-    if (!mode) { err = "WSM couldn't save the screen size preference."; return false; }
+    if (reims("set " + vm_ + " --resolution " + resolution + " --env REIMS_VGPU_HEADLESS_MODE=" + resolution) != 0) { err = "WSM couldn't save the Mac screen size."; return false; }
     return true;
 }
 
@@ -309,11 +269,9 @@ void RuntimeHost::apply_profile() {
     // marker file could claim options that are gone): frames pushed by QEMU's VNC server, zero
     // writes stored as nothing (so the image can shrink), and two QMP sockets of WSM's own,
     // held open for input and frame capture (QEMU serves one client per QMP socket).
-    std::string d = vm_dir_;
-    for (auto& c : d) if (c == '\\') c = '/';
-    if (all.find("unix:" + d + "/wsm-cap.sock") == std::string::npos ||
+    if (all.find(qmp_socket_option(vm_dir_, "wsm-cap.sock")) == std::string::npos ||
         all.find("l2-cache-size=32M") == std::string::npos ||
-        all.find("unix:" + d + "/qmp.sock") == std::string::npos ||
+        all.find(qmp_socket_option(vm_dir_, "qmp.sock")) == std::string::npos ||
         has_work_disk() != (all.find("id=wsmwork") != std::string::npos)) {
         reims("set " + vm_ + " --extra-args \"" + wsm_extra_args() + "\"");
     }
@@ -354,11 +312,9 @@ void RuntimeHost::confirm_disk_profile(bool came_up) {
 }
 
 std::string RuntimeHost::wsm_extra_args() const {
-    std::string d = vm_dir_;
-    for (auto& c : d) if (c == '\\') c = '/';
     std::string a = "-vnc 127.0.0.1:15,display=gfx -set drive.disk.detect-zeroes=on -set drive.disk.l2-cache-size=32M"
-                    " -qmp " + qemu_extra_arg("unix:" + qemu_option_path(d) + "/wsm-in.sock,server=on,wait=off") +
-                    " -qmp " + qemu_extra_arg("unix:" + qemu_option_path(d) + "/wsm-cap.sock,server=on,wait=off") +
+                    " -qmp " + qemu_extra_arg(qmp_socket_option(vm_dir_, "wsm-in.sock")) +
+                    " -qmp " + qemu_extra_arg(qmp_socket_option(vm_dir_, "wsm-cap.sock")) +
                     wsm_base_extra_args(vm_dir_);
     if (has_work_disk()) a += " " + work_disk_extra_args(vm_dir_ + "\\" + kWorkDisk);
     return a;

@@ -18,6 +18,11 @@ public:
     bool start(TextCallback on_host_clipboard_change);
     void stop();
     bool set_host_text(const std::string& utf8_text);
+    // Hands a change that is still waiting to the callback now (a Mac window got the focus).
+    void flush();
+    // Off: nothing is read from or written to Windows' clipboard.
+    void set_enabled(bool on);
+    bool enabled() const;
     std::string get_host_text() const;
 
 private:

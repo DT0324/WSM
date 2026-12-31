@@ -186,6 +186,10 @@ int main() {
     CHECK(!legacy_install_needs_resume(legacy_launch + "[failed] WSM's typing into the macOS installer kept arriving garbled. Save a diagnostic report.\n"));
     CHECK(recovery_script_cksum("123456789") == 930766865u);
     CHECK(recovery_script_cksum("") == 4294967295u);
+    // The user's own SSH configuration must not apply to WSM's connections (#339).
+    CHECK(wsm::runtime::ssh_tool_command("ssh").ends_with("\" -F none"));
+    CHECK(wsm::runtime::ssh_tool_command("scp").ends_with("\" -F none"));
+    CHECK(wsm::runtime::ssh_tool_command("ssh-keygen").ends_with("\""));
     const auto transfer = recovery_script_transfer(std::string(6000, 'x'), "/tmp/test-script.sh");
     CHECK(transfer.size() < 7500);
     size_t line_start = 0;
@@ -458,6 +462,9 @@ int main() {
         // 2x HiDPI/Retina 3488x1968 and 3616x2040 displays (1600x1200 card) + 1280x720 small display.
         const auto country_on_retina = project_centered(load_screen("country_tahoe_hidpi.ppm"), 3488, 1968, 3488, 1968);
         CHECK(recognize_setup_assistant(country_on_retina.data(), 3488, 1968).step == SetupAssistantStep::Country);
+        // A 6K screen at 4320x2430 (#319): wider than 4096 no setup screen was recognised at all.
+        const auto country_on_4320 = project_centered(load_screen("country_tahoe_hidpi.ppm"), 3488, 1968, 4320, 2430, 0, 12);
+        CHECK(recognize_setup_assistant(country_on_4320.data(), 4320, 2430).step == SetupAssistantStep::Country);
         const auto age_on_retina = project_centered(load_screen("age_range_tahoe.ppm"), 3616, 2040, 3616, 2040);
         CHECK(recognize_setup_assistant(age_on_retina.data(), 3616, 2040).step == SetupAssistantStep::AgeRange);
         const auto analytics_on_retina = project_centered(load_screen("analytics_tahoe.ppm"), 3840, 2160, 3616, 2040);
@@ -685,6 +692,13 @@ int main() {
     CHECK(!fs::exists(pending_file));
     CHECK(error.find("refused") != std::string::npos && error.find("interrupted") == std::string::npos);
     CHECK(captured_script.find("-passwd /Users/wsm \"$old\" \"$new\"") != std::string::npos);
+    // #361: changed inside macOS. The one macOS accepts is adopted before any change is tried; another
+    // one can't replace it, and the message asks for the current one instead of a longer one.
+    CHECK(captured_script.find("-authonly wsm \"$new\" >/dev/null 2>&1 && changed=1") < captured_script.find("-passwd /Users/wsm"));
+    guest_result = 17; error.clear();
+    CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
+    CHECK(!fs::exists(pending_file));
+    CHECK(error.find("the password you use in macOS") != std::string::npos && error.find("longer") == std::string::npos);
     guest_result = 255; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
     CHECK(fs::exists(pending_file));
@@ -736,6 +750,12 @@ int main() {
     fs::remove(root / "runtime" / "config" / "guest"); fs::remove(root / "runtime" / "config");
     fs::remove(root / "runtime"); fs::remove(root);
     {   // #139: dark from the installer (20 GB) through a black first boot (39 GB, then quiet)
+        wsm::runtime::QuietDisk quiet;   // small writes don't end the quiet, 100 MB do (#319)
+        CHECK(quiet.update(0, 38000000000ull) == 0);
+        CHECK(quiet.update(60, 38020000000ull) == 60);
+        CHECK(quiet.update(180, 38090000000ull) == 180);
+        CHECK(quiet.update(190, 38100000000ull) == 0);
+        CHECK(quiet.update(200, 38100000001ull) == 10);
         wsm::runtime::DarkFirstBoot dark;
         const int limit = 45 * 60;
         uint64_t size = 20000000000ull;

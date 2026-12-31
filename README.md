@@ -1,17 +1,18 @@
 <p align="center"><img src="assets/branding/wsm-icon.png" width="128" alt="WSM icon"></p>
 <h1 align="center">WSM</h1>
 <p align="center"><strong>Windows Subsystem for macOS</strong><br>Like WSL — but for macOS apps.</p>
-<p align="center"><img src="assets/branding/release-badge.svg" alt="Release 0.2.9"> <img src="assets/branding/platform-badge.svg" alt="Windows x64 and Windows on ARM64"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
+<p align="center"><img src="assets/branding/release-badge.svg" alt="Release 0.3.0"> <img src="assets/branding/platform-badge.svg" alt="Windows x64 and Windows on ARM64"> <img src="assets/branding/runtime-badge.svg" alt="macOS Tahoe"></p>
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어 (설치 안내)</a></p>
 
 WSM brings Mac applications directly to your Windows desktop. Inspired by the app-focused workflow of WSL, it handles macOS setup, startup and background services for you. Open supported Mac apps from WSM, the Start menu or their shortcuts, and use them in individual windows alongside your Windows applications.
 
-After setup, add an app through the WSM library or open a supported Mac installer from File Explorer. WSM integrates app windows with the Windows taskbar, offers Start menu and desktop shortcuts, and provides shared clipboard and Windows drive access. The runtime can pause when idle and resume when needed.
+After setup, add an app through the WSM library or open a supported Mac installer from File Explorer. WSM integrates app windows with the Windows taskbar, offers Start menu and desktop shortcuts, and provides shared clipboard and configurable access to Windows drives and folders. The runtime can pause when idle and resume when needed.
 
 > **Ready for everyday use:** WSM with macOS Tahoe (26) is generally stable for daily use, including supported Mac apps, Xcode and iOS Simulator. App and hardware compatibility can still vary. **macOS 27 remains experimental** and is still being refined; some workflows, menus and scrolling can be slower.
 
 Please search existing [issues](https://github.com/mxhm11cr/WSM/issues) before opening a report. If one matches your problem, add your details there. Include the WSM diagnostic report and, for setup problems, the matching logs and screen capture so we can reproduce and investigate it.
 
-[Download 0.2.9](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe) · [Getting started](#getting-started) · [Discord](https://discord.gg/xYSAg4SfAJ) · [Features](#features) · [Screenshots](#screenshots) · [Performance](#performance) · [How it works](#how-it-works) · [FAQ](#faq)
+[Download 0.3.0](https://github.com/mxhm11cr/WSM/releases/download/v0.3.0/WSM-Setup-0.3.0.exe) · [Getting started](#getting-started) · [Discord](https://discord.gg/xYSAg4SfAJ) · [Features](#features) · [Screenshots](#screenshots) · [Performance](#performance) · [How it works](#how-it-works) · [FAQ](#faq)
 
 > **Official downloads only:** get WSM from [this repository's Releases page](https://github.com/mxhm11cr/WSM/releases). Do not download WSM installers or repackaged builds from other websites or mirrors.
 
@@ -57,15 +58,16 @@ https://github.com/user-attachments/assets/dc418428-faef-4d71-acfd-998a7267f0c0
 
 
 
-## New in 0.2.9
+## New in 0.3.0
 
-- **Mac mode:** open the complete macOS desktop in one window from **Settings > Mac mode**, or keep using separate Mac app windows.
-- **More reliable setup:** handle Recovery's language picker, retry an installation that returns to Recovery, and explain blocked programs or broken runtime entries.
-- **Better desktop integration:** improved title-bar dragging, resizing, rounded corners, menus and non-US keyboard input.
-- **Clearer diagnostics:** one main **logs/wsm.log** with system details, setup stages and errors, plus diagnostic export from **Settings > Help**.
-- **13 interface languages**, including Turkish, and switching between macOS 27 and Tahoe from Settings.
+- **More than one monitor:** choose the screen Mac apps open on; windows on a screen you unplug move to one that is still there.
+- **Choose what macOS can see:** share all drives, only selected folders, or nothing. All drives remains the default; read-only access is optional in **Settings > Devices & files**.
+- **Keyboard and clipboard controls:** optional Mac keyboard mode maps Ctrl, Alt and Windows to Control, Option and Command; press right Ctrl alone to return shortcuts to Windows. Shared clipboard is enabled by default and can be switched off.
+- **Setup gets past more problems** at 42, 50, 74, 92 and 93 %: NVMe trouble on AMD PCs, crashing graphics drivers, lost keystrokes, a damaged download and a missed Recovery start.
+- **Sign-in repairs itself**, and WSM accepts a password you changed inside macOS.
+- **Ultrawide and 16:10 Mac screen sizes**, a wallpaper that stays in Mac mode, and a complete Simplified Chinese interface.
 
-See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update instructions and known issues.
+See the [0.3.0 release notes](docs/RELEASE-0.3.0.md) for the changes, update instructions and known issues.
 
 ## Features
 
@@ -80,7 +82,8 @@ See the [0.2.9 release notes](docs/RELEASE-0.2.9.md) for the changes, update ins
 - **Responsive streaming and input** — approximately 60 fps app windows, lower key/click latency and preserved macOS animations in new installations.
 - **GPU acceleration on supported hosts** — a virtual GPU exposes Metal support; graphics-driver and hardware compatibility still apply.
 - **One installer for x64 and ARM64 PCs** — hardware virtualization on supported Intel/AMD systems, and a slower software-emulated runtime on Windows on ARM64.
-- **Desktop integration** — shortcuts, clipboard sharing, AltGr input, file drag and drop, and Windows folders in Finder.
+- **Desktop integration** — shortcuts, clipboard sharing, AltGr input, an optional Mac keyboard, file drag and drop, and the Windows folders you choose in Finder.
+- **More than one monitor** — open Mac apps on the screen with the pointer, the main screen or where they were last. Unplugged-monitor windows move back to an available display. macOS itself keeps one configured display, and Mac apps use one configured scale across Windows monitors.
 - **Runtime settings and updates** — choose CPU and memory allocations, reclaim memory when idle, change the runtime password and check for WSM updates.
 
 ## Getting started
@@ -104,13 +107,13 @@ These allocations are configured in WSM Settings. Leave enough memory and CPU re
 
 ### Windows on ARM64
 
-`WSM-Setup-0.2.9.exe` also installs on Windows on ARM64, including Snapdragon PCs. WSM runs through Windows' x64 emulation, while the x86-64 macOS guest uses QEMU's TCG software CPU emulation. Setup, first boot and CPU-heavy apps can take several times longer than on an x64 PC using WHPX. Graphics-driver availability remains relevant, and the x86-64 guest retains its app-architecture limitations.
+`WSM-Setup-0.3.0.exe` also installs on Windows on ARM64, including Snapdragon PCs. WSM runs through Windows' x64 emulation, while the x86-64 macOS guest uses QEMU's TCG software CPU emulation. Setup, first boot and CPU-heavy apps can take several times longer than on an x64 PC using WHPX. Graphics-driver availability remains relevant, and the x86-64 guest retains its app-architecture limitations.
 
 The AMD/ARM support changes were developer-tested on an Intel PC; real AMD and ARM64 hardware coverage is still being expanded. Include a WSM diagnostic report when reporting a platform-specific failure.
 
 ### Installation
 
-1. Download [WSM-Setup-0.2.9.exe](https://github.com/mxhm11cr/WSM/releases/download/v0.2.9/WSM-Setup-0.2.9.exe).
+1. Download [WSM-Setup-0.3.0.exe](https://github.com/mxhm11cr/WSM/releases/download/v0.3.0/WSM-Setup-0.3.0.exe).
 2. Run the installer and choose where to install WSM.
 3. Open WSM and follow the setup wizard to prepare the macOS runtime.
 4. Add a supported app or choose a built-in app from the library, then launch it from WSM or its shortcut.
@@ -227,7 +230,7 @@ The macOS runtime needs to start after a full shutdown. Opening an app while it 
 
 ### What is the macOS password?
 
-WSM creates the macOS user `wsm` with a random password and signs in automatically. When a Mac app asks for an administrator password, open WSM's **Settings > Runtime password** and select **Show**; you can change it there too.
+WSM creates the macOS user `wsm` with a random password and signs in automatically. When a Mac app asks for an administrator password, open WSM's **Settings > Runtime password** and select **Show**; you can change it there too. If you changed it inside macOS instead, WSM can no longer sign in with the one it saved: enter the password you use in macOS under **Change**, and WSM saves it.
 
 ### Does it run on Windows 10?
 
@@ -254,6 +257,10 @@ Ryzen integrated GPUs often get only 512 MB of dedicated memory, and the driver 
 ### Setup can't reach Apple or GitHub
 
 Setup downloads macOS from Apple (`swscan.apple.com`) and OpenCore from GitHub. On networks that block them, connect through a VPN, or select **Use an installer I already have…** in setup and pick a `macOS-…-offline-installer.img` that WSM downloaded before (on this or another PC).
+
+### Why is there no Wi-Fi in macOS, and does iPhone Mirroring work?
+
+macOS runs in a virtual machine and reaches the internet through a virtual wired network that uses your PC's connection, so System Settings shows no Wi-Fi. It has no Wi-Fi or Bluetooth radio of its own either (a USB Bluetooth adapter can be connected in **Settings > Devices & files**), and features that talk to nearby Apple devices over them, such as iPhone Mirroring, AirDrop and Handoff, don't work.
 
 ### Can I run other macOS versions?
 

@@ -55,6 +55,9 @@ public:
     ProvSnapshot snapshot() const;
     std::string to_json() const;
     bool busy() const { return running_.load(); }
+    // Removes the setup-running file of a wsmd that ended during setup (quit, crash, PC restart).
+    // Only for the one wsmd of this installation, at its start. True when there was one to remove.
+    bool clear_stale_lock(bool runtime_running);
     // Runs only the first-boot setup (WSM's user, SSH key, auto-login, sudo) against an installed
     // runtime, in the background: repairs a runtime WSM can't log in to, and tests the step on a
     // copy (vm/ssh_port of that copy). Progress and result come through snapshot().
@@ -75,7 +78,9 @@ private:
     // first-boot setup helpers
     bool make_payload(std::string& dir, std::string& err);
     bool boot_into_recovery();      // OpenCore Cmd+R hotkey, then Terminal (Shift+Cmd+T)
-    bool restart_vm();              // power off, wait for QEMU to be gone, start (retried)
+    // Power off, wait for QEMU to be gone, start (retried). into_recovery taps Cmd+R while it starts.
+    bool restart_vm(bool into_recovery = false);
+    void tap_recovery_keys(const std::atomic<bool>& give_up) const;
     struct SetupLock {              // runtime\config\setup-running while setup drives the VM
         explicit SetupLock(const std::string& root);
         ~SetupLock();
@@ -96,6 +101,12 @@ private:
     uint64_t runtime_free_bytes() const;
     bool out_of_space(uint64_t reserve_bytes);
     bool recover_paused_setup_vm();
+    // The last run ended with a crash of the GPU driver: changes what caused it. True when it did.
+    bool avoid_gpu_crash() const;
+    // An installer image Apple's installer called damaged: forgotten, and WSM's own copy deleted, so
+    // that the next setup downloads it again (#343).
+    void note_damaged_installer();
+    bool discard_damaged_installer();
     bool screen_dump(std::vector<uint8_t>& rgb, int& w, int& h) const;
     double screen_fraction_nonblack() const;
     bool open_recovery_terminal();
@@ -121,6 +132,11 @@ private:
     // How many times slower Recovery Terminal typing is paced: raised when a typed command
     // arrived garbled (keystrokes lost to a guest that polled the keyboard late, #170).
     int type_pace_ = 1;
+    void type_slower();                           // after a command arrived garbled
+    // The next start of the macOS installer uses a SATA disk instead of NVMe (#324). False when it
+    // already does, or was already asked to.
+    bool use_sata_next();
+    bool sata_next_ = false;
     mutable std::mutex mu_;
     mutable ProvSnapshot snap_;
     std::atomic<bool> running_{false};

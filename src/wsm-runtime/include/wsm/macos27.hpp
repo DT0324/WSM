@@ -132,6 +132,12 @@ inline constexpr const char* kWorkDisk = "wsm27-work.qcow2";
 inline constexpr uint64_t kWorkDiskGiB = 120;
 inline constexpr uint64_t kBuildFreeGiB = 100;    // on the runtime's drive: IPSW, unpacked OS, 27's volumes
 
+// Which Liberator kit a build uses: runtime\config\macos27-kit. Anything but a name the script knows is
+// the tested one, and the text never reaches the shell.
+inline std::string build_script_command(const std::string& guest_dir, const std::string& kit) {
+    return std::string("sudo -n ") + (kit == "beta12" ? "env WSM27_KIT=beta12 " : "") + "bash ~/" + guest_dir + "/" + kBuildScript + " ";
+}
+
 struct BuildStep {
     const char* id;
     const char* label;     // what Settings shows while it runs

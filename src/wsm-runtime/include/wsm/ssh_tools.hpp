@@ -37,7 +37,9 @@ inline std::vector<std::filesystem::path> ssh_tool_directories() {
 inline std::string ssh_tool_command(const std::string& name) {
     const auto file = find_ssh_tool(name, ssh_tool_directories());
     const auto utf8 = file.u8string();
-    return "\"" + std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()) + "\"";
+    // -F none: the user's own ~/.ssh/config (a ProxyJump or Port for every host, or a line this ssh
+    // can't read) must not decide how WSM reaches its own macOS (#339).
+    return "\"" + std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()) + "\"" + (name == "ssh-keygen" ? "" : " -F none");
 }
 inline bool ssh_tools_available() {
     const auto directories = ssh_tool_directories();

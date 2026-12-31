@@ -57,30 +57,49 @@ static bool open_clipboard_retry(HWND hwnd) {
 struct ClipboardBridge::Impl {
     TextCallback on_change;
     std::atomic<bool> running{false};
-    std::atomic<bool> suppress_next{false};
+    std::atomic<bool> enabled{true};
+    std::atomic<DWORD> own_sequence{0};   // the clipboard as set_host_text left it
+    DWORD read_sequence = 0;
+    // WSM used to open the clipboard the moment anything was copied, and a paste (or the copying
+    // program itself) that needed it just then got nothing (#338). Windows' programs come first: read
+    // it once it has been left alone for a second, or as soon as a Mac window gets the focus.
+    static constexpr UINT_PTR kReadTimer = 1;
+    static constexpr UINT kReadDelayMs = 1000;
+    static constexpr UINT WM_FLUSH = WM_APP + 1;
+
+    void read_clipboard() {
+        if (!enabled.load() || !on_change) return;
+        const DWORD now = GetClipboardSequenceNumber();
+        if (now == read_sequence || now == own_sequence.load()) return;
+        // Both without opening it. Password managers mark what must not be passed on.
+        static const UINT private_format = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(private_format)) { read_sequence = now; return; }
+        if (!OpenClipboard(hwnd)) { SetTimer(hwnd, kReadTimer, 200, nullptr); return; }
+        std::string text;
+        bool got = false;
+        if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+            if (auto* psz = static_cast<const wchar_t*>(GlobalLock(data))) {
+                text = wide_to_utf8(psz);
+                got = true;
+                GlobalUnlock(data);
+            }
+        }
+        CloseClipboard();
+        read_sequence = now;
+        if (got) on_change(text);
+    }
     HWND hwnd = nullptr;
     std::thread thread;
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self && msg == WM_CLIPBOARDUPDATE) {
-            if (self->suppress_next.exchange(false)) return 0;
-            if (self->on_change) {
-                if (open_clipboard_retry(hwnd)) {
-                    HANDLE hData = GetClipboardData(CF_UNICODETEXT);
-                    if (hData) {
-                        auto* psz = static_cast<const wchar_t*>(GlobalLock(hData));
-                        if (psz) {
-                            std::string text = wide_to_utf8(psz);
-                            GlobalUnlock(hData);
-                            CloseClipboard();
-                            self->on_change(text);
-                            return 0;
-                        }
-                    }
-                    CloseClipboard();
-                }
-            }
+            SetTimer(hwnd, kReadTimer, kReadDelayMs, nullptr);   // starts over at every change
+            return 0;
+        }
+        if (self && ((msg == WM_TIMER && wParam == kReadTimer) || msg == WM_FLUSH)) {
+            KillTimer(hwnd, kReadTimer);
+            self->read_clipboard();
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -135,7 +154,14 @@ void ClipboardBridge::stop() {
     if (impl_->thread.joinable()) impl_->thread.join();
 }
 
+void ClipboardBridge::flush() {
+    if (impl_->hwnd) PostMessageW(impl_->hwnd, Impl::WM_FLUSH, 0, 0);
+}
+void ClipboardBridge::set_enabled(bool on) { impl_->enabled.store(on); }
+bool ClipboardBridge::enabled() const { return impl_->enabled.load(); }
+
 bool ClipboardBridge::set_host_text(const std::string& utf8_text) {
+    if (!impl_->enabled.load()) return false;
     std::wstring w = utf8_to_wide(utf8_text);
     if (!open_clipboard_retry(impl_->hwnd)) return false;
     EmptyClipboard();
@@ -148,14 +174,13 @@ bool ClipboardBridge::set_host_text(const std::string& utf8_text) {
     void* dst = GlobalLock(hMem);
     std::memcpy(dst, w.c_str(), bytes);
     GlobalUnlock(hMem);
-    impl_->suppress_next.store(true);
     if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
-        impl_->suppress_next.store(false);
         GlobalFree(hMem);
         CloseClipboard();
         return false;
     }
     CloseClipboard();
+    impl_->own_sequence.store(GetClipboardSequenceNumber());
     return true;
 }
 

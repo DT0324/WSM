@@ -23,7 +23,8 @@ set -u
 STEP=${1:-}; ARG=${2:-}
 W=/Volumes/WSMWork
 S=$W/wsm27            # state: <step>.log, <step>.exit
-KIT=$W/kit/v3-kit
+KITDIR=$W/kit
+KIT=$KITDIR/v3-kit
 GG=$W/gg/nullmoth-golden-gate.sh
 KC=$W/kc
 KCWORK=$W/kcwork
@@ -40,6 +41,21 @@ ZIP=Liberator-Mac-0.8.0.zip
 ZIP_SHA=eef056757a083b0414ccc760191db43ebfd8215dab2d5140c9f29b2e48ef7ddf
 TGZ=nullmoth-v3-kit-3.0.0-beta.8.tar.gz
 TGZ_SHA=1ed23f809342f9e12dc7b97962e69814a01265dd1a0b0eb9af52c269c3aee887
+# Trying a newer kit without changing what everyone gets: "beta12" in runtime\config\macos27-kit on
+# Windows, before a build is started. Tried 2026-12-26 by putting its system package and its two changed
+# kexts into a finished 27: it boots and works, but start-up, app launches and menus (2.4 s) took as long as
+# with beta 8, so beta 8 stays. A whole build with it hasn't been run. It has its own folder, so files of
+# the two never mix.
+if [ "${WSM27_KIT:-}" = beta12 ]; then
+    REL=https://github.com/nullmoth/liberator/releases/download/v3.0.0-beta.12
+    ZIP=Liberator-Mac-0.12.0.zip
+    ZIP_SHA=632befd709b91093bb930c2ca560eb36ed2b1db364e3a3c86cc87250570ca97d
+    TGZ=nullmoth-v3-kit-3.0.0-beta.12.tar.gz
+    TGZ_SHA=252f94b17d1fb63524f6e05964eb9ff46573767afa5f0a79b8524b370b2ced62
+    KITDIR=$W/kit-beta12
+    KIT=$KITDIR/v3-kit
+    GG=$W/gg-beta12/nullmoth-golden-gate.sh
+fi
 KDK_DMG=Kernel_Debug_Kit_27.2_build_26B123.dmg
 KDK_SHA=c582c072188a15d8dbe0b878ab84563af8fb2baa25da2ea9565140de3df2228c
 CSR_A03=AwoAAA==      # csr-active-config 0x00000A03, little-endian, base64
@@ -95,12 +111,12 @@ do_fetch() {
         got=$(sha "$n"); [ "$got" = "$want" ] || { echo "SHA-256 mismatch for $n: $got"; rm -f "$n"; exit 3; }
     done
     if [ ! -x "$KIT/laydown/lay-down-27.sh" ]; then
-        rm -rf "$W/kit"; mkdir -p "$W/kit"
-        tar -xzf "$TGZ" -C "$W/kit"
-        chown -R root:wheel "$W/kit"
+        rm -rf "$KITDIR"; mkdir -p "$KITDIR"
+        tar -xzf "$TGZ" -C "$KITDIR"
+        chown -R root:wheel "$KITDIR"
     fi
     if [ ! -f "$GG" ]; then
-        rm -rf "$W/gg" "$W/dl/zip"; mkdir -p "$W/gg"
+        rm -rf "$(dirname "$GG")" "$W/dl/zip"; mkdir -p "$(dirname "$GG")"
         ditto -x -k "$ZIP" "$W/dl/zip"
         cp "$W/dl/zip/Liberator.app/Contents/Resources/nullmoth-golden-gate.sh" "$GG"
         chown root:wheel "$GG"; chmod 755 "$GG"

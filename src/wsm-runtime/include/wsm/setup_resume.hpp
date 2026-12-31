@@ -35,6 +35,17 @@ struct DarkFirstBoot {
         return t - since >= limit && size_now >= 36000000000ull;
     }
 };
+// The disk has grown by less than 100 MB since `since`. A macOS waiting at Setup Assistant still
+// writes a little, so "the size hasn't changed at all" never came true and setup sat at 92 % for
+// 4 hours with macOS already installed (#319). The installer writes 100 MB in seconds.
+struct QuietDisk {
+    int since = -1;
+    uint64_t size = 0;       // disk size at `since`
+    int update(int t, uint64_t size_now) {
+        if (since < 0 || size_now >= size + 100000000ull) { since = t; size = size_now; }
+        return t - since;    // seconds quiet
+    }
+};
 // The VM restarted into Recovery while macOS was installing, so nothing installs any more (#294).
 // True once Recovery's own screen has stayed for `limit` seconds without 100 MB of disk growth.
 struct BackInRecovery {

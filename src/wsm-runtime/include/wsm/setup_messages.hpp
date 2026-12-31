@@ -2,6 +2,7 @@
 // What setup tells the user when `reims-ctl create` fails, from what reims-ctl printed. Most
 // such failures are a server the PC can't reach (#196: Apple's catalog, #181: OpenCore on
 // GitHub), and "save a diagnostic report" left people retrying the same thing for days.
+#include <algorithm>
 #include <string>
 
 namespace wsm::runtime {
@@ -40,6 +41,10 @@ inline std::string create_failure_text(const std::string& out) {
     if (output_has(out, "No space left") || output_has(out, "not enough space") || output_has(out, "os error 112"))
         return "The runtime's drive is full. Free some space or choose another storage location, then try again. "
                "Downloaded parts are kept.";
+    // qemu-img that can't even start prints nothing (#256: a library of WSM's QEMU didn't match the others).
+    if (output_has(out, "qemu-img failed"))
+        return "WSM's disk tool (qemu-img) couldn't run: one of WSM's files is damaged or was replaced. Install WSM "
+               "again over this one, then try again. The macOS download is kept.";
     if (unreachable)
         return "WSM lost the connection while downloading. Check the internet connection and try again; the download "
                "carries on where it stopped.";
@@ -50,6 +55,30 @@ inline std::string create_failure_text(const std::string& out) {
 // 615, Vulkan 1.1) are refused at the first start, so setup picks compatible graphics at once.
 inline bool vulkan_below_floor(bool supported, int major, int minor) {
     return supported && (major < 1 || (major == 1 && minor < 3));
+}
+
+// vm.toml's `installer = "..."`, either TOML string kind; empty when there is none.
+inline std::string toml_installer(const std::string& toml) {
+    for (size_t pos = 0; pos < toml.size();) {
+        const size_t end = std::min(toml.find('\n', pos), toml.size());
+        const std::string line = toml.substr(pos, end - pos);
+        pos = end + 1;
+        if (line.compare(0, 9, "installer") != 0) continue;
+        const auto eq = line.find('=');
+        if (eq == std::string::npos || line.find_first_not_of(" \t", 9) != eq) continue;
+        const auto a = line.find_first_of("'\"", eq);
+        if (a == std::string::npos) return {};
+        const auto b = line.find_last_of(line[a]);
+        if (b <= a) return {};
+        std::string raw = line.substr(a + 1, b - a - 1), out;
+        if (line[a] == '\'') return raw;
+        for (size_t i = 0; i < raw.size(); ++i) {
+            if (raw[i] == '\\' && i + 1 < raw.size()) ++i;   // a path only escapes \\ and \"
+            out += raw[i];
+        }
+        return out;
+    }
+    return {};
 }
 
 // A file the user picked as an existing installer (#191): a complete reims-ctl offline image.

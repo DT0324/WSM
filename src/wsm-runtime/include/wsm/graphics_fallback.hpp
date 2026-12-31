@@ -83,6 +83,17 @@ inline std::string toml_graphics(const std::string& toml) {
     return "reims-vgpu";
 }
 
+// The GPU driver crashed QEMU while setup shows macOS in a window (#360: an NVIDIA laptop GPU whose
+// screen hangs on the AMD one, 0xc0000005 in atio6axx.dll). Without the window nothing is presented
+// to a screen, which is how WSM runs macOS after setup anyway, and GPU acceleration stays. A crash
+// without the window needs compatible graphics.
+enum class CrashFix { None, NoWindow, Compatible };
+inline CrashFix setup_crash_fix(GpuFault fault, const std::string& toml, bool macos27) {
+    if (fault != GpuFault::DriverCrash || toml_graphics(toml) != "reims-vgpu") return CrashFix::None;
+    if (toml.find("REIMS_VGPU_WINDOW = \"0\"") == std::string::npos) return CrashFix::NoWindow;
+    return macos27 ? CrashFix::None : CrashFix::Compatible;
+}
+
 // `[logs] enabled = true` in vm.toml: without the log WSM can't see a lost GPU.
 inline bool toml_logs_enabled(const std::string& toml) {
     bool in_logs = false;

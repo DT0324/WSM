@@ -198,3 +198,4 @@ d9|Çalışma ortamı yükleniyor · $1%
 d10|Yaklaşık $1
 d11|Rapor şuraya kaydedildi: $1
 d12|$1 uygulama
+d48|Mac uygulamaları bir sabit diskte ($1), bu yüzden yavaş başlarlar. Bir SSD onları saniyeler içinde başlatır.

@@ -3,6 +3,7 @@
 // Apple's license, stated right above the button) and watches progress.
 // Every technical step (download, disks, installer, macOS first boot) happens out of sight.
 const API = location.origin;
+const T = (s) => (window.wsmTranslate ? window.wsmTranslate(s) : s);
 const pane = document.getElementById("pane");
 const steps = ["welcome", "runtime", "review", "install"];
 const S = { step: "welcome", runtime: "full", accepted: false, env: null, timer: null, shown: 0 };
@@ -126,11 +127,12 @@ const VIEWS = {
     }
     const defaultStorage = document.getElementById("default-storage");
     if (defaultStorage) defaultStorage.onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const button = event.currentTarget;   // read it now: it is null after an await
+      button.disabled = true;
       const result = await api("/api/setup/storage/reset", { method: "POST" });
       if (result.ok) { S.env = null; await go("review"); }
       else {
-        event.currentTarget.disabled = false;
+        button.disabled = false;
         let error = document.getElementById("storage-error");
         if (!error) { error = document.createElement("p"); error.id = "storage-error"; error.className = "err"; pane.appendChild(error); }
         error.textContent = result.error || "WSM couldn't change its storage location.";
@@ -140,17 +142,20 @@ const VIEWS = {
       // macOS installs and runs from many small reads and writes: on a hard disk or USB drive
       // setup takes about twice as long and apps open far slower afterwards.
       const box = document.createElement("div"); box.className = "warn";
-      const what = e.drive_kind === "usb" ? "a USB drive" : "a hard disk";
-      box.textContent = `${e.drive || "This drive"} is ${what}. Setup takes about twice as long on it, and Mac apps open noticeably slower afterwards.` +
-        (e.fast_drive ? ` ${e.fast_drive} is ${e.fast_drive_kind === "nvme" ? "an NVMe SSD" : "an SSD"} with ${gb(e.fast_drive_free)} free: choose a folder there with "Choose storage location…" for the fastest setup.`
-                      : " An SSD with enough free space makes setup and macOS much faster.");
+      const fastHint = e.fast_drive
+        ? T(` ${e.fast_drive} is ${e.fast_drive_kind === "nvme" ? "an NVMe SSD" : "an SSD"} with ${gb(e.fast_drive_free)} free: choose a folder there with "Choose storage location…" for the fastest setup.`.trim())
+        : T("An SSD with enough free space makes setup and macOS much faster.");
+      box.textContent = T(e.drive_kind === "usb"
+        ? `${e.drive || "This drive"} is a USB drive. Setup takes about twice as long on it, and Mac apps open noticeably slower afterwards.`
+        : `${e.drive || "This drive"} is a hard disk. Setup takes about twice as long on it, and Mac apps open noticeably slower afterwards.`) + " " + fastHint;
       document.getElementById("drive-speed").appendChild(box);
     }
     document.getElementById("open-existing").onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const button = event.currentTarget;
+      button.disabled = true;
       const result = await api("/api/setup/open-existing", { method: "POST" });
       if (result.ok) { location.href = "/"; return; }   // the dashboard starts it like an installed runtime
-      event.currentTarget.disabled = false;
+      button.disabled = false;
       if (result.error) {
         let error = document.getElementById("storage-error");
         if (!error) { error = document.createElement("p"); error.id = "storage-error"; error.className = "err"; pane.appendChild(error); }
@@ -159,10 +164,11 @@ const VIEWS = {
     };
     const chooseInstaller = document.getElementById("choose-installer");
     if (chooseInstaller) chooseInstaller.onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const button = event.currentTarget;
+      button.disabled = true;
       const result = await api("/api/setup/installer", { method: "POST" });
       if (result.ok) { S.env = null; await go("review"); return; }
-      event.currentTarget.disabled = false;
+      button.disabled = false;
       if (result.error) {
         let error = document.getElementById("storage-error");
         if (!error) { error = document.createElement("p"); error.id = "storage-error"; error.className = "err"; pane.appendChild(error); }
@@ -170,11 +176,12 @@ const VIEWS = {
       }
     };
     document.getElementById("choose-storage").onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const button = event.currentTarget;
+      button.disabled = true;
       const result = await api("/api/setup/storage", { method: "POST" });
       if (result.ok) { S.env = null; await go("review"); }
       else {
-        event.currentTarget.disabled = false;
+        button.disabled = false;
         if (result.error) {
           let error = document.getElementById("storage-error");
           if (!error) { error = document.createElement("p"); error.id = "storage-error"; error.className = "err"; pane.appendChild(error); }

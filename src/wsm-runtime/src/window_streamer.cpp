@@ -1,6 +1,7 @@
 #include "wsm/child_processes.hpp"
 #include "wsm/event_log.hpp"
 #include "wsm/window_streamer.hpp"
+#include "wsm/window_reporter_pipe.hpp"
 #include "wsm/setup_assistant.hpp"
 #include "wsm/ssh_private_key.hpp"
 #include "wsm/ssh_tools.hpp"
@@ -95,10 +96,11 @@ ObjC.import('CoreGraphics'); ObjC.import('AppKit');
 ObjC.bindFunction('CGWindowListCopyWindowInfo', ['id', ['unsigned int', 'unsigned int']]);
 var so = $.NSFileHandle.fileHandleWithStandardOutput;
 function out(s) { so.writeData($(s + "\n").dataUsingEncoding($.NSUTF8StringEncoding)); }
-// The runtime's desktop is one flat colour. Nothing else is ever shown, and the host turns
-// that colour transparent where it shows through a window's rounded corners.
+// Behind single app windows the runtime's desktop is one flat colour: nothing else is ever shown,
+// and the host turns that colour transparent where it shows through a window's rounded corners.
+// Mac mode (/Library/WSM/desktop-mode) shows the whole desktop, so its wallpaper is the user's (#315).
+var dir = "/Users/wsm/Library/Application Support/WSM", png = dir + "/backdrop.png";
 try {
-  var dir = "/Users/wsm/Library/Application Support/WSM", png = dir + "/backdrop.png";
   var fm = $.NSFileManager.defaultManager;
   fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), null);
   if (!fm.fileExistsAtPath(png)) {
@@ -108,10 +110,18 @@ try {
     for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) rep.setColorAtXY(c, x, y);
     rep.representationUsingTypeProperties(4 /* PNG */, $()).writeToFileAtomically(png, true);
   }
-  var u = $.NSURL.fileURLWithPath(png), ws = $.NSWorkspace.sharedWorkspace, sc = $.NSScreen.mainScreen;
-  var cur = ws.desktopImageURLForScreen(sc);
-  if (!cur || cur.isNil() || ObjC.unwrap(cur.path) != png) ws.setDesktopImageURLForScreenOptionsError(u, sc, $(), null);
 } catch (e) {}
+function applyWallpaper() {
+  try {
+    var ws = $.NSWorkspace.sharedWorkspace, sc = $.NSScreen.mainScreen, cur = ws.desktopImageURLForScreen(sc);
+    var mac = $.NSFileManager.defaultManager.fileExistsAtPath("/Library/WSM/desktop-mode");
+    var flat = !!cur && !cur.isNil() && ObjC.unwrap(cur.path) === png;
+    if (mac !== flat) return;   // Mac mode with the user's own, or app windows with the flat one
+    // Mac mode still showing the flat colour gets macOS's default, not a black desktop.
+    ws.setDesktopImageURLForScreenOptionsError(
+      $.NSURL.fileURLWithPath(mac ? "/System/Library/CoreServices/DefaultDesktop.heic" : png), sc, $(), null);
+  } catch (e) {}
+}
 var f = $.NSScreen.mainScreen.frame, vf = $.NSScreen.mainScreen.visibleFrame;
 var mh = Math.round(f.size.height - (vf.origin.y + vf.size.height));
 out("S " + Math.round(f.size.width) + " " + Math.round(f.size.height) + (mh >= 18 && mh <= 44 ? " " + mh : ""));
@@ -214,6 +224,7 @@ function probeCaret() {
   } finally { $.CFRelease(sys); }
 }
 while (true) {
+  if (iter % 20 == 0) applyWallpaper();   // about once a second: Mac mode can be switched any time
   if (++pbTick % 6 == 0) {
     var t = pbText(), key = t ? t.length + ":" + t.hash : "";
     if (key != pbKey) {                           // the app copied something: send it to Windows
@@ -369,6 +380,109 @@ WindowStreamer::WindowStreamer(compositor::RootlessCompositor& compositor, std::
     std::error_code ec;
     desktop_mode_.store(std::filesystem::exists(root_ + "\\runtime\\config\\desktop-mode", ec));
     host_ime_.store(std::filesystem::exists(root_ + "\\runtime\\config\\host-ime", ec));
+    mac_keyboard_.store(std::filesystem::exists(root_ + "\\runtime\\config\\mac-keyboard", ec));
+    compositor_.set_key_capture(mac_keyboard_.load());
+    {
+        std::ifstream f(root_ + "\\runtime\\config\\open-on");
+        std::string v;
+        f >> v;
+        open_on_.store(open_on_of(v));
+        std::ifstream p(root_ + "\\runtime\\config\\window-places.txt");
+        places_ = load_places(p);
+    }
+}
+
+// Every monitor, in pixels.
+static std::vector<Monitor> monitors_now() {
+    std::vector<Monitor> out;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
+        MONITORINFO i{sizeof(i)};
+        if (GetMonitorInfoW(m, &i))
+            reinterpret_cast<std::vector<Monitor>*>(p)->push_back({{i.rcMonitor.left, i.rcMonitor.top, i.rcMonitor.right, i.rcMonitor.bottom},
+                                                                  {i.rcWork.left, i.rcWork.top, i.rcWork.right, i.rcWork.bottom}});
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+static Monitor monitor_info(HMONITOR m) {
+    MONITORINFO i{sizeof(i)};
+    if (GetMonitorInfoW(m, &i))
+        return {{i.rcMonitor.left, i.rcMonitor.top, i.rcMonitor.right, i.rcMonitor.bottom}, {i.rcWork.left, i.rcWork.top, i.rcWork.right, i.rcWork.bottom}};
+    RECT wa{};   // no monitor right now (they are being changed)
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    return {{0, 0, wa.right, wa.bottom}, {wa.left, wa.top, wa.right, wa.bottom}};
+}
+// Pixels -> the runtime's points, which window geometry is in (the compositor multiplies it back).
+static Monitor in_points(const Monitor& m, float k) {
+    auto area = [k](const Area& a) {
+        return Area{static_cast<int>(std::lround(a.left / k)), static_cast<int>(std::lround(a.top / k)),
+                    static_cast<int>(std::lround(a.right / k)), static_cast<int>(std::lround(a.bottom / k))};
+    };
+    return {area(m.full), area(m.work)};
+}
+
+Monitor WindowStreamer::opening_monitor() const {
+    POINT at{0, 0};   // the main monitor's corner
+    if (open_on_.load() != OpenOn::Main) GetCursorPos(&at);
+    return monitor_info(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY));
+}
+
+void WindowStreamer::set_open_on(OpenOn on) {
+    std::error_code ec;
+    std::filesystem::create_directories(root_ + "\\runtime\\config", ec);
+    std::ofstream(root_ + "\\runtime\\config\\open-on") << open_on_name(on) << "\n";
+    open_on_.store(on);
+}
+
+void WindowStreamer::save_places() {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!places_changed_) return;
+        places_changed_ = false;
+        text = places_text(places_);
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(root_ + "\\runtime\\config", ec);
+    std::ofstream(root_ + "\\runtime\\config\\window-places.txt", std::ios::binary | std::ios::trunc) << text;
+}
+
+void WindowStreamer::rescue_windows(const std::vector<Monitor>& monitors) {
+    const float k = compositor_.ui_scale();
+    std::vector<uint32_t> wids;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (resize_window_) return;
+        for (const auto& [wid, w] : wins_)
+            if (wid != kMenuBarWid && wid != kDesktopWid && w.layer == 0 && w.created && !host_fullscreen_.count(wid)) wids.push_back(wid);
+    }
+    std::set<uint32_t> moved;   // an app's windows share one offset: move them once, together
+    for (const uint32_t wid : wids) {
+        // Asked without mu_: see menubar_loop. False for a minimized window, which Windows restores itself.
+        int l = 0, t = 0, r = 0, b = 0;
+        if (!compositor_.window_screen_rect(kIdBase | wid, l, t, r, b) || title_reachable(l, t, r - l, monitors)) continue;
+        const Monitor* near_m = nearest_monitor(l + (r - l) / 2, t, monitors);
+        if (!near_m) return;
+        const Monitor m = in_points(*near_m, k);
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto it = wins_.find(wid);
+        if (it == wins_.end() || !moved.insert(it->second.pid).second) continue;
+        const GuestWin g = it->second;
+        const auto p = keep_inside(static_cast<int>(std::lround(l / k)), static_cast<int>(std::lround(t / k)), g.w, g.h, m.work);
+        pid_offset_[g.pid] = {p.first - g.x, p.second - g.y};
+        for (auto& [other, w] : wins_)
+            if (w.pid == g.pid && other != kMenuBarWid && !w.menubar_child && !host_fullscreen_.count(other)) sync_host_window(w);
+    }
+}
+
+void WindowStreamer::set_mac_keyboard(bool on) {
+    std::error_code ec;
+    const std::string marker = root_ + "\\runtime\\config\\mac-keyboard";
+    if (on) { std::filesystem::create_directories(root_ + "\\runtime\\config", ec); std::ofstream(marker) << "on\n"; }
+    else std::filesystem::remove(marker, ec);
+    release_held_input(true);   // a key held across the change would come up as another key
+    mac_keyboard_.store(on);
+    compositor_.set_key_capture(on);
 }
 
 void WindowStreamer::set_host_ime(bool on) {
@@ -460,8 +574,7 @@ void WindowStreamer::apply_desktop_window(bool disconnected) {
     // screen at most 1:1 and at most 90 % of the work area, centred. The user sizes it from
     // then on; the screen is scaled to fit. Bounds are in points (the compositor's UI scale).
     const float k = compositor_.ui_scale();
-    RECT wa{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    const Area wa = opening_monitor().work;
     RECT frame{0, 0, 0, 0};
     AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0);
     const double extra_w = (frame.right - frame.left) / k, extra_h = (frame.bottom - frame.top) / k;
@@ -669,13 +782,16 @@ void WindowStreamer::remember_recent(const std::string& id) {
     for (auto& x : ids) o << x << "\n";
 }
 
-void WindowStreamer::set_share(const std::string& url, bool on) {
+void WindowStreamer::set_share(const std::string& url, bool on, bool remount) {
     {
         std::lock_guard<std::mutex> lk(share_mu_);
         share_url_ = url;
         share_on_ = on;
     }
-    if (watching_.load()) std::thread([this] { mount_share(); }).detach();
+    if (watching_.load()) std::thread([this, remount] {
+        if (remount) quick("mount | grep -q \" on $HOME/Windows \" && umount ~/Windows; true", nullptr, 30000);
+        mount_share();
+    }).detach();
 }
 
 namespace {
@@ -736,9 +852,9 @@ void WindowStreamer::open_dropped_files(uint64_t host_window_id, const std::vect
         if (share_on) mount_share();
         std::string args;
         for (const auto& w : list) {
-            std::string guest = share_on ? guest_path_of_windows(w) : std::string();
+            std::string guest = share_on && (!share_covers_ || share_covers_(w)) ? guest_path_of_windows(w) : std::string();
             if (guest.empty()) {
-                // Not on a shared drive: copy it into the runtime first.
+                // Not shared with macOS: copy it into the runtime first.
                 const std::wstring name = std::filesystem::path(w).filename().wstring();
                 std::string safe;
                 for (char c : utf8_of(name)) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_') ? c : '_';
@@ -786,7 +902,9 @@ void WindowStreamer::mount_share() {
         const std::pair<const char*, std::string> links[] = {{"Windows Desktop", desk}, {"Windows Documents", docs}, {"Windows Downloads", down}};
         for (const auto& [name, target] : links) {
             if (target.empty()) continue;
-            cmd += "[ -d " + dq_home(target) + " ] && ln -sfn " + dq_home(target) + " \"$HOME/" + name + "\"; ";
+            cmd += "[ -d " + dq_home(target) + " ] && ln -sfn " + dq_home(target) + " \"$HOME/" + name + "\" || "
+                   // Not shared any more: no link that leads nowhere.
+                   "{ [ -L \"$HOME/" + name + "\" ] && rm -f \"$HOME/" + name + "\"; }; ";
         }
         cmd += "if [ ! -e ~/Library/Caches/WSM/.finder-sidebar ]; then "
                "for f in \"$HOME/Windows\" \"$HOME/Windows Desktop\" \"$HOME/Windows Documents\" \"$HOME/Windows Downloads\"; do "
@@ -1001,12 +1119,13 @@ void WindowStreamer::watch_loop() {
                 // Without its automatic login macOS comes back to this window after every restart
                 // (#322, #324): write back what is missing first.
                 const AutoLogin auto_login = restore_auto_login(root_);
+                password_rejected_.store(auto_login == AutoLogin::PasswordRejected);
                 if (auto_login == AutoLogin::Restored)
                     wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows")
                         << "Automatic login was missing in macOS; it is set up again\n";
                 else if (auto_login == AutoLogin::PasswordRejected)
                     wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows")
-                        << "macOS doesn't accept the password WSM saved, so automatic login may fail; set a new password in WSM's Settings\n";
+                        << "macOS doesn't accept the password WSM saved, so automatic login may fail; enter the password macOS uses in Settings > Runtime password\n";
                 else if (auto_login == AutoLogin::Unavailable)
                     wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows")
                         << "Automatic login couldn't be checked in macOS\n";
@@ -1020,6 +1139,7 @@ void WindowStreamer::watch_loop() {
             Sleep(2000); continue;
         }
         if (desktop != "READY\n" && desktop != "READY\r\n") { Sleep(2000); continue; }
+        password_rejected_.store(false);
         Proc p;
         // SSH can answer during boot, before a GUI session exists. AppKit calls
         // can block indefinitely there; wait for this runtime user's console.
@@ -1036,9 +1156,10 @@ void WindowStreamer::watch_loop() {
         int64_t last_output = now_ms(); bool received_output = false;
         while (running_.load()) {
             DWORD available = 0;
-            if (!PeekNamedPipe(p.out_r, nullptr, 0, nullptr, &available, nullptr)) break;
-            if (!available) {
-                if (WaitForSingleObject(p.process, 10) == WAIT_OBJECT_0) break;
+            const auto output = poll_window_reporter_pipe(p.out_r, available,
+                [&] { return WaitForSingleObject(p.process, 10); });
+            if (output == ReporterPipeState::Closed || output == ReporterPipeState::Error) break;
+            if (output == ReporterPipeState::Idle) {
                 if (window_watcher_timed_out(now_ms() - last_output, received_output)) {
                     wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows") << "Window reporter stopped responding; reconnecting without restarting macOS\n";
                     break;
@@ -1080,7 +1201,7 @@ void WindowStreamer::watch_loop() {
                                 std::string out;
                                 int trc = guest_exec("zsh ~/Library/Caches/WSM/wsm-trim.sh", &out, 120000);
                                 trim_report_ = out;
-                                if (desktop_mode_.load()) apply_guest_desktop_profile(true);
+                                apply_guest_desktop_profile(desktop_mode_.load());   // both ways: the marker may be stale
                                 prewarm_apps();
                                 mount_share();
                                 // After the first app launch has had the disk to itself.
@@ -1470,19 +1591,24 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
     auto off = pid_offset_.find(g.pid);
     if (off == pid_offset_.end()) {
         // First window of this app: place it where it is in the runtime, kept inside the
-        // primary monitor's work area. Later windows of the app keep the same offset so menus
-        // and sheets line up with their parent.
-        RECT wa{};
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        // monitor's work area (Settings > Open Mac apps on). Later windows of the app keep the
+        // same offset so menus and sheets line up with their parent.
         // Window geometry is in runtime points; the compositor multiplies it by its UI scale.
         const float k = compositor_.ui_scale();
-        wa = {std::lround(wa.left / k), std::lround(wa.top / k), std::lround(wa.right / k), std::lround(wa.bottom / k)};
-        int ox = 0, oy = 0;
-        if (g.x + g.w > wa.right) ox = wa.right - (g.x + g.w);
-        if (g.y + g.h > wa.bottom) oy = wa.bottom - (g.y + g.h);
-        if (g.x + ox < wa.left) ox = wa.left - g.x;
-        if (g.y + oy < wa.top) oy = wa.top - g.y;
-        off = pid_offset_.emplace(g.pid, std::make_pair(ox, oy)).first;
+        std::pair<int, int> first{};
+        const auto last = open_on_.load() == OpenOn::Last && !g.bundle.empty() ? places_.find(g.bundle) : places_.end();
+        const Monitor* there = nullptr;
+        std::vector<Monitor> monitors;
+        if (last != places_.end()) {
+            for (const auto& m : monitors_now()) monitors.push_back(in_points(m, k));
+            if (title_reachable(last->second.first, last->second.second, g.w, monitors))
+                there = nearest_monitor(last->second.first + g.w / 2, last->second.second, monitors);
+        }
+        if (there) {
+            const auto p = keep_inside(last->second.first, last->second.second, g.w, g.h, there->work);
+            first = {p.first - g.x, p.second - g.y};
+        } else first = first_offset(g.x, g.y, g.w, g.h, in_points(opening_monitor(), k));
+        off = pid_offset_.emplace(g.pid, first).first;
     }
     proto::WindowDescriptor d{};
     d.window_id = kIdBase | g.wid;
@@ -2417,7 +2543,8 @@ bool WindowStreamer::on_scroll(const proto::InputScrollEvent& ev) {
 
 // Releases in the runtime what it holds but Windows no longer does (all = everything held).
 void WindowStreamer::release_held_input(bool all, const std::string& except_key, int except_button) {
-    auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    // A key kept from Windows (Mac keyboard) never shows in GetAsyncKeyState.
+    auto down = [this](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0 || compositor_.captured_key_down(static_cast<uint32_t>(vk)); };
     std::vector<std::string> keys;
     std::vector<const char*> buttons;
     {
@@ -2475,6 +2602,12 @@ bool WindowStreamer::on_key(const proto::InputKeyEvent& ev) {
     if ((ev.window_id & kIdBase) == 0) return false;
     std::string q = vk_to_qcode(ev.vk_code);
     if (q.empty()) return true;
+    if (mac_keyboard_.load()) {
+        if (q == "meta_l") q = "ctrl";
+        else if (q == "meta_r") q = "ctrl_r";
+        else if (q == "ctrl") q = "meta_l";
+        else if (q == "ctrl_r") q = "meta_r";
+    }
     // Windows' auto-repeat (another key-down ~30 times a second while held): macOS repeats keys
     // itself. Forwarding them queued a 10 ms keyboard slot each, so the release of a held arrow
     // or Backspace waited behind them and the cursor ran on after the key was let go.
@@ -2715,20 +2848,32 @@ void WindowStreamer::menubar_loop() {
     int64_t hover_until = 0;
     int64_t last_fit = 0;
     int64_t edge_since = 0, edge_last = 0;   // pointer resting against the top edge (no room above the window)
+    std::vector<Monitor> monitors = monitors_now();
+    int64_t last_monitors = 0, monitors_changed = 0;
     while (running_.load()) {
         Sleep(40);
         if (desktop_mode_.load()) continue;   // the desktop shows macOS's own menu bar
+        if (now_ms() - last_monitors > 1000) {
+            last_monitors = now_ms();
+            save_places();
+            auto now = monitors_now();
+            // Windows moves windows itself first and may change the layout in steps: act once it has settled.
+            // None at all: the screens are off or the session is remote, and they come back.
+            if (!now.empty() && now != monitors) { monitors = std::move(now); monitors_changed = now_ms(); }
+            else if (monitors_changed && now_ms() - monitors_changed > 1500) { monitors_changed = 0; rescue_windows(monitors); }
+        }
         if (now_ms() - last_fit > 1000) { last_fit = now_ms(); fit_offscreen_windows(); }
         const uint64_t fid = focused_host_id_.load();
         const float k = compositor_.ui_scale();
         POINT cur{};
         GetCursorPos(&cur);
-        RECT wa{};
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
         // Before taking mu_: the compositor's lock is held while it moves windows, and a move
         // calls back into this class (mu_). Asking it under mu_ deadlocked both (wsmd hung).
         int left = 0, top = 0, right = 0, bottom = 0;
         const bool have_rect = fid && compositor_.window_screen_rect(fid, left, top, right, bottom);
+        // The monitor the window is on: the main one's edges mean nothing on another.
+        const RECT win_rect{left, top, right, bottom};
+        const Area wa = monitor_info(MonitorFromRect(&win_rect, MONITOR_DEFAULTTONEAREST)).work;
         std::lock_guard<std::mutex> lk(mu_);
         const bool shown = menubar_pid_ != 0;
         auto hide = [&]() {
@@ -2877,7 +3022,15 @@ bool WindowStreamer::on_window_action(const proto::WindowActionEvent& ev) {
         // so later geometry updates from the runtime keep the Windows position.
         if (app_layer(g.layer)) {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!resize_window_) pid_offset_[g.pid] = {ev.arg1 - g.x, ev.arg2 - g.y};
+            if (!resize_window_) {
+                pid_offset_[g.pid] = {ev.arg1 - g.x, ev.arg2 - g.y};
+                // Windows parks a minimized window at -32000, -32000.
+                if (g.layer == 0 && !g.bundle.empty() && g.bundle.find_first_of(" \t\r\n") == std::string::npos &&
+                    ev.arg1 > -10000 && ev.arg2 > -10000) {
+                    places_[g.bundle] = {ev.arg1, ev.arg2};
+                    places_changed_ = true;
+                }
+            }
         }
         return true;
     }

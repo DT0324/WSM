@@ -140,7 +140,7 @@ void Macos27Builder::run(int from) {
             // only its last lines.
             if (s.guest) {
                 std::string out;
-                streamer_.guest_exec(std::string("sudo -n bash ~/") + kGuestDir + "/" + kBuildScript + " log " + s.id, &out, 60000);
+                streamer_.guest_exec(build_script_command(kGuestDir, "") + "log " + s.id, &out, 60000);
                 if (!out.empty()) {
                     std::error_code dec;
                     fs::create_directories(root_ + "\\logs\\macos27", dec);
@@ -201,7 +201,9 @@ bool Macos27Builder::copy_scripts(std::string& err) {
 
 bool Macos27Builder::guest_step(int index, std::string& err) {
     const BuildStep& s = build_steps()[static_cast<size_t>(index)];
-    const std::string script = std::string("sudo -n bash ~/") + kGuestDir + "/" + kBuildScript + " ";
+    std::string kit;
+    { std::ifstream f(root_ + "\\runtime\\config\\macos27-kit"); f >> kit; }
+    const std::string script = build_script_command(kGuestDir, kit);
     const int64_t until = now_s() + s.minutes * 60;
     // macOS may still be starting (SSH up, sudo slow) or busy: a few tries before giving up.
     std::string version;

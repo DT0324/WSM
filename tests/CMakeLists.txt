@@ -32,6 +32,10 @@ add_executable(wsm_qmp_inheritance_tests wsm_qmp_inheritance_tests.cpp)
 target_link_libraries(wsm_qmp_inheritance_tests PRIVATE wsm-core)
 add_test(NAME wsm_qmp_inheritance_tests COMMAND wsm_qmp_inheritance_tests)
 
+add_executable(wsm_unicode_path_tests wsm_unicode_path_tests.cpp)
+target_link_libraries(wsm_unicode_path_tests PRIVATE wsm-appman)
+add_test(NAME wsm_unicode_path_tests COMMAND wsm_unicode_path_tests)
+
 add_executable(wsm_runtime_storage_tests wsm_runtime_storage_tests.cpp)
 target_link_libraries(wsm_runtime_storage_tests PRIVATE wsm-appman)
 add_test(NAME wsm_runtime_storage_tests COMMAND wsm_runtime_storage_tests)
@@ -48,6 +52,14 @@ if(WSM_TEST_BASH)
     add_test(NAME wsm_stage_installer_tests COMMAND "${WSM_TEST_BASH}"
         "${CMAKE_CURRENT_SOURCE_DIR}/wsm-stage-installer-tests.sh"
         "${PROJECT_SOURCE_DIR}/src/wsm-guest/provision/wsm-stage-installer.sh")
+    add_test(NAME wsm_portable_paths_tests COMMAND "${WSM_TEST_BASH}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/wsm-portable-paths-tests.sh"
+        "${PROJECT_SOURCE_DIR}")
+endif()
+
+find_program(WSM_TEST_NODE node)
+if(WSM_TEST_NODE)
+    add_test(NAME wsm_i18n_tests COMMAND "${WSM_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/wsm_i18n_tests.mjs")
 endif()
 
 add_executable(wsm_graphics_fallback_tests wsm_graphics_fallback_tests.cpp)
@@ -66,6 +78,14 @@ add_executable(wsm_webdav_tests wsm_webdav_tests.cpp)
 target_link_libraries(wsm_webdav_tests PRIVATE wsm-appman ws2_32)
 add_test(NAME wsm_webdav_tests COMMAND wsm_webdav_tests)
 
+add_executable(wsm_monitor_tests wsm_monitor_tests.cpp)
+target_link_libraries(wsm_monitor_tests PRIVATE wsm-appman)
+add_test(NAME wsm_monitor_tests COMMAND wsm_monitor_tests)
+
 add_executable(wsm_event_log_tests wsm_event_log_tests.cpp)
 target_link_libraries(wsm_event_log_tests PRIVATE wsm-core)
 add_test(NAME wsm_event_log_tests COMMAND wsm_event_log_tests)
+
+add_executable(wsm_window_reporter_pipe_tests wsm_window_reporter_pipe_tests.cpp)
+target_include_directories(wsm_window_reporter_pipe_tests PRIVATE ../src/wsm-runtime/include)
+add_test(NAME wsm_window_reporter_pipe_tests COMMAND wsm_window_reporter_pipe_tests)

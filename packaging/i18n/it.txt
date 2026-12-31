@@ -198,3 +198,4 @@ d9|Installazione dell'ambiente · $1%
 d10|Circa $1
 d11|Rapporto salvato in $1
 d12|$1 app
+d48|Le app Mac sono su un disco rigido ($1), quindi si avvieranno lentamente. Su un SSD si avviano in pochi secondi.

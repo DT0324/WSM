@@ -6,7 +6,8 @@
 #   -> CHECK <reason> <detail...>
 #
 # Reasons: running (it runs, maybe a menu bar app or a window still loading), crashed, arm64
-# (Apple silicon only), needs-macos (newer macOS than the runtime's), damaged, missing, unknown.
+# (Apple silicon only), needs-macos (newer macOS than the runtime's), damaged, missing, login (nobody
+# is signed in yet), unknown.
 setopt NULL_GLOB
 app="$1"
 [[ -d "$app" ]] || { echo "CHECK missing $app"; exit 0; }
@@ -14,6 +15,10 @@ plist="$app/Contents/Info.plist"
 exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null)
 exe="$app/Contents/MacOS/$exe_name"
 [[ -n "$exe_name" && -f "$exe" ]] || { echo "CHECK damaged no executable in the app"; exit 0; }
+
+# At the login window (or before it) nothing can open: "open" fails with "Domain does not support
+# specified action", which read as an app that is still starting (#335).
+[[ "$(stat -f %Su /dev/console)" == root ]] && { echo "CHECK login"; exit 0; }
 
 if pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1; then
     agent=$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$plist" 2>/dev/null)

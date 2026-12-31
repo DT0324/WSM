@@ -160,15 +160,18 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
         // With the old password, change it as the account itself: an account holding a Secure
         // Token (the first one made in Setup Assistant) refuses root's reset without it, which
         // read as "the connection was interrupted" (#198). Without it, root resets the account.
+        // A password changed inside macOS (#361): typing that one here makes WSM save it, nothing else.
         "changed=0\n"
-        "if [ \"$old_ok\" = 1 ]; then /usr/bin/dscl . -passwd /Users/wsm \"$old\" \"$new\" >/dev/null 2>&1 && changed=1; fi\n"
+        "/usr/bin/dscl . -authonly wsm \"$new\" >/dev/null 2>&1 && changed=1\n"
+        "if [ \"$changed\" = 0 ] && [ \"$old_ok\" = 1 ]; then /usr/bin/dscl . -passwd /Users/wsm \"$old\" \"$new\" >/dev/null 2>&1 && changed=1; fi\n"
         "if [ \"$changed\" = 0 ]; then\n"
         "  if [ \"$old_ok\" = 1 ]; then sudo -n /usr/sbin/sysadminctl -resetPasswordFor wsm -newPassword \"$new\" "
         "-adminUser wsm -adminPassword \"$old\" >/dev/null 2>&1 && changed=1; fi\n"
         "  [ \"$changed\" = 0 ] && sudo -n /usr/bin/dscl . -passwd /Users/wsm \"$new\" >/dev/null 2>&1 && changed=1\n"
         "fi\n"
-        // Nothing changed: macOS still has the old password (16, not an interruption).
-        "[ \"$changed\" = 1 ] || exit 16\n"
+        // Nothing changed: macOS still has the old password (16, not an interruption). 17: that isn't
+        // the one WSM saved, and only that one can replace it on an account with a Secure Token.
+        "[ \"$changed\" = 1 ] || { [ \"$old_ok\" = 1 ] && exit 16; exit 17; }\n"
         "/usr/bin/dscl . -authonly wsm \"$new\" >/dev/null 2>&1 || exit 16\n"
         "if ! sudo -n /bin/mv -f \"$dest\" /private/etc/kcpassword; then\n"
         "  [ \"$old_ok\" = 1 ] && sudo -n /usr/bin/dscl . -passwd /Users/wsm \"$old\" && exit 14\n"
@@ -179,10 +182,12 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
         "exit 0\n";
     const int rc = runner(root, script);
     if (rc != 0) {
-        if ((rc >= 11 && rc <= 14) || rc == 16) {
+        if ((rc >= 11 && rc <= 14) || rc == 16 || rc == 17) {
             std::error_code ec; std::filesystem::remove(pending, ec);
             error = rc == 12 ? "The runtime account can't make changes right now. Restart the runtime and try again."
                   : rc == 16 ? "macOS refused the new password and kept the current one. Try a longer password, with letters and numbers."
+                  : rc == 17 ? "macOS has a different password from the one WSM saved, probably changed inside macOS, and only that one can replace it. "
+                               "Enter the password you use in macOS here, and WSM will save it."
                              : "The password could not be changed. Start the runtime and try again.";
         } else {
             error = "The connection to the runtime was interrupted. WSM will check which password macOS accepted the next time you open or change it.";

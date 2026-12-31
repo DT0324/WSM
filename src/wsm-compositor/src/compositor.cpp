@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -218,6 +219,66 @@ struct RootlessCompositor::Impl {
     std::atomic<bool> host_ime{false};     // false = detach Windows IME (0.2.9 default), true = host IME composition
     std::unordered_map<uint64_t, std::unique_ptr<WindowEntry>> windows;
     std::unordered_map<HWND, uint64_t> hwnd_to_id;
+
+    // Key capture (set_key_capture). Everything but the flags runs on the window thread, which also runs
+    // the hook; the hook exists only while one of these windows has the focus.
+    std::atomic<bool> key_capture{false};
+    std::array<std::atomic<bool>, 256> captured{};
+    HHOOK key_hook = nullptr;
+    HWND key_target = nullptr;
+    bool key_paused = false, right_ctrl_down = false, right_ctrl_alone = false;
+    static inline Impl* hook_owner = nullptr;
+
+    void post_captured(DWORD vk, DWORD scan, bool extended, bool down, bool repeat) {
+        LPARAM l = 1 | (static_cast<LPARAM>(scan & 0xff) << 16) | (extended ? 1 << 24 : 0) | (repeat || !down ? 1 << 30 : 0);
+        if (!down) l |= static_cast<LPARAM>(1u << 31);
+        PostMessageW(key_target, down ? WM_KEYDOWN : WM_KEYUP, vk, l);
+    }
+    void start_key_capture(HWND hwnd) {
+        key_target = hwnd;
+        if (!key_capture.load() || key_hook) return;
+        hook_owner = this;
+        key_paused = right_ctrl_down = right_ctrl_alone = false;
+        key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, key_hook_proc, GetModuleHandleW(nullptr), 0);
+    }
+    void stop_key_capture() {
+        if (key_hook) UnhookWindowsHookEx(key_hook);
+        key_hook = nullptr;
+        key_target = nullptr;
+        for (auto& k : captured) k.store(false);
+    }
+    // True: the key is macOS's, Windows doesn't get it.
+    bool take_key(const KBDLLHOOKSTRUCT& k, bool down) {
+        if (k.vkCode >= captured.size() || (k.flags & LLKHF_INJECTED)) return false;
+        auto& held = captured[k.vkCode];
+        const bool extended = (k.flags & LLKHF_EXTENDED) != 0;
+        if (!down && held.exchange(false)) {
+            if (key_target) post_captured(k.vkCode, k.scanCode, extended, false, false);
+            return true;
+        }
+        if (!key_capture.load() || !key_target || GetForegroundWindow() != key_target) return false;
+        if (k.vkCode == VK_RCONTROL) {
+            if (down && !right_ctrl_down) right_ctrl_alone = true;
+            if (!down && right_ctrl_alone) key_paused = !key_paused;
+            right_ctrl_down = down;
+            return false;
+        }
+        if (!down) return false;
+        right_ctrl_alone = false;
+        const bool alt = (k.flags & LLKHF_ALTDOWN) != 0;
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0, shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool take = k.vkCode == VK_LWIN || k.vkCode == VK_RWIN || (alt && (k.vkCode == VK_TAB || k.vkCode == VK_ESCAPE)) ||
+                          (ctrl && !shift && k.vkCode == VK_ESCAPE);   // Ctrl+Shift+Esc: Task Manager
+        if (!take || (key_paused && !held.load())) return false;
+        post_captured(k.vkCode, k.scanCode, extended, true, held.exchange(true));
+        return true;
+    }
+    static LRESULT CALLBACK key_hook_proc(int code, WPARAM wParam, LPARAM lParam) {
+        if (code == HC_ACTION && hook_owner &&
+            hook_owner->take_key(*reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam), wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN))
+            return 1;
+        return CallNextHookEx(nullptr, code, wParam, lParam);
+    }
 
     bool init_d3d_and_dcomp(std::string& err) {
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -447,6 +508,11 @@ struct RootlessCompositor::Impl {
             SetWindowLongPtrW(entry.hwnd, GWL_STYLE, entry.restored_style);
             // Desktop mode: back to the size the user gave the window.
             const auto display = entry.scaled ? entry.restored_rect : display_rect(entry);
+            // The monitor it was on may be gone since.
+            MONITORINFO m{sizeof(m)};
+            if (!MonitorFromRect(&entry.restored_rect, MONITOR_DEFAULTTONULL) &&
+                GetMonitorInfoW(MonitorFromWindow(entry.hwnd, MONITOR_DEFAULTTONEAREST), &m))
+                OffsetRect(&entry.restored_rect, m.rcWork.left - entry.restored_rect.left, m.rcWork.top - entry.restored_rect.top);
             SetWindowPos(entry.hwnd, nullptr, entry.restored_rect.left, entry.restored_rect.top,
                 display.right - display.left, display.bottom - display.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
         }
@@ -646,6 +712,7 @@ struct RootlessCompositor::Impl {
             case WM_KILLFOCUS: {
                 bool focused = (msg == WM_SETFOCUS);
                 int cx = 0, cy = 0;
+                if (focused) self->start_key_capture(hwnd);
                 {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     if (auto it = self->windows.find(wid); it != self->windows.end()) {
@@ -671,7 +738,7 @@ struct RootlessCompositor::Impl {
                     bool to_own = false;   // focus moving to another app window keeps keys held
                     { std::lock_guard<std::recursive_mutex> lock(self->mutex);
                       to_own = wParam && self->hwnd_to_id.count(reinterpret_cast<HWND>(wParam)) != 0; }
-                    if (!to_own) self->callbacks.on_focus_lost(wid);
+                    if (!to_own) { self->stop_key_capture(); self->callbacks.on_focus_lost(wid); }
                 }
                 break;
             }
@@ -850,6 +917,19 @@ struct RootlessCompositor::Impl {
                 const float k = self->drawn_scale.load();
                 self->callbacks.on_resize(wid, phase, edge, std::lround(r->left / k), std::lround(r->top / k),
                                           std::lround((r->right - r->left) / k), std::lround((r->bottom - r->top) / k));
+                break;
+            }
+            case WM_DISPLAYCHANGE: {
+                // A fullscreen window has the size of the monitor it was on: fit it to the one it is on now.
+                std::lock_guard<std::recursive_mutex> lock(self->mutex);
+                auto it = self->windows.find(wid);
+                MONITORINFO m{sizeof(m)};
+                if (it != self->windows.end() && it->second->fullscreen &&
+                    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &m)) {
+                    SetWindowPos(hwnd, nullptr, m.rcMonitor.left, m.rcMonitor.top, m.rcMonitor.right - m.rcMonitor.left,
+                                 m.rcMonitor.bottom - m.rcMonitor.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    self->layout(*it->second);
+                }
                 break;
             }
             case WM_MOVE:
@@ -1220,6 +1300,10 @@ void RootlessCompositor::restack(std::vector<uint64_t> bottom_to_top, bool activ
     if (!PostMessageW(impl_->control_hwnd, WM_WSM_RESTACK, activate ? 1 : 0, reinterpret_cast<LPARAM>(p))) delete p;
 }
 
+void RootlessCompositor::set_key_capture(bool on) { impl_->key_capture.store(on); }
+
+bool RootlessCompositor::captured_key_down(uint32_t vk) const { return vk < impl_->captured.size() && impl_->captured[vk].load(); }
+
 void RootlessCompositor::set_fullscreen(uint64_t window_id, bool on) {
     // On the window thread: its SetWindowPos calls come back into WM_SIZE, which takes the lock.
     if (impl_->control_hwnd) PostMessageW(impl_->control_hwnd, WM_WSM_FULLSCREEN, static_cast<WPARAM>(window_id), on ? 1 : 0);
@@ -1282,6 +1366,7 @@ bool RootlessCompositor::start(InputCallbacks callbacks, std::string& err) {
             DispatchMessageW(&msg);
         }
 
+        impl_->stop_key_capture();
         // Cleanup remaining windows
         std::lock_guard<std::recursive_mutex> lock(impl_->mutex);
         for (auto& [id, entry] : impl_->windows) {

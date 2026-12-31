@@ -16,6 +16,25 @@ inline uint32_t recovery_script_cksum(const std::string& text) {
     return ~crc;
 }
 
+// The script without what only people read (comment lines, indentation, empty lines): a third fewer
+// keystrokes to type into Recovery, so a third fewer to lose on a slow PC (#346). Not for scripts
+// with here-documents or quoted text that spans lines and starts with spaces or '#'.
+inline std::string compact_shell_script(const std::string& script) {
+    std::string out;
+    for (size_t i = 0; i < script.size();) {
+        const size_t end = std::min(script.find('\n', i), script.size());
+        const size_t first = std::min(script.find_first_not_of(" \t", i), end);
+        const bool shebang = i == 0 && script.compare(0, 2, "#!") == 0;
+        if (first < end && (script[first] != '#' || shebang)) out.append(script, first, end - first).push_back('\n');
+        i = end + 1;
+    }
+    return out;
+}
+
+// What a command exits with when the text typed for it arrived with wrong characters: it did
+// nothing, and typing it again slower can work (#346, #320).
+inline constexpr int kGarbledTransfer = 45;
+
 // Uses only Bash 3.2 builtins: Recovery may omit both base64 and cksum executables.
 // Keep physical input lines short and verify POSIX CRC/length before execution.
 inline std::string recovery_script_transfer(const std::string& script, const std::string& path) {
@@ -45,7 +64,7 @@ inline std::string recovery_script_transfer(const std::string& script, const std
     command += ":\n} > " + destination + " &&\n";
     command += "set -- $(wsm_crc < " + destination + ") &&\n";
     command += "[ \"$1:$2\" = \"" + std::to_string(recovery_script_cksum(script)) + ":" + std::to_string(script.size()) + "\" ] || "
-               "{ echo 'Recovery script transfer verification failed; no installer commands were executed.' >&2; false; }";
+               "{ echo 'Recovery script transfer verification failed; no installer commands were executed.' >&2; (exit " + std::to_string(kGarbledTransfer) + "); }";
     return command;
 }
 }

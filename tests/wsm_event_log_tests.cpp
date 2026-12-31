@@ -1,4 +1,5 @@
 #include "wsm/event_log.hpp"
+#include "wsm/host_probe.hpp"
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,14 @@ int main() {
     CHECK(format_log_line("T", LogLevel::Info, "averyveryverylongarea", "x") == "T  INFO   averyvery x\n");
     CHECK(last_text_line("a\nE:\\qemu.exe: Failed to bind socket\n----\n\n") == "E:\\qemu.exe: Failed to bind socket");
     CHECK(last_text_line("\n \n").empty());
+
+    // The "Windows:" line of the log and the diagnostic report (#336).
+    CHECK(windows_product_name("Windows 10 Pro", "26300") == "Windows 11 Pro");
+    CHECK(windows_product_name("Windows 10 Home Single Language", "22000") == "Windows 11 Home Single Language");
+    CHECK(windows_product_name("Windows 10 Pro", "19045") == "Windows 10 Pro");
+    CHECK(windows_product_name("Windows 11 Pro", "26300") == "Windows 11 Pro");
+    CHECK(windows_product_name("Windows Server 2025 Standard", "26100") == "Windows Server 2025 Standard");
+    CHECK(windows_product_name("Windows 10 Pro", "") == "Windows 10 Pro" && windows_product_name("", "26300").empty());
 
     const fs::path root = fs::temp_directory_path() / ("wsm-log-test-" + std::to_string(GetCurrentProcessId()));
     fs::remove_all(root);

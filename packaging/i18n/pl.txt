@@ -198,3 +198,4 @@ d9|Instalowanie środowiska · $1%
 d10|Około $1
 d11|Raport zapisano w $1
 d12|Aplikacje: $1
+d48|Aplikacje Mac są na dysku twardym ($1), więc będą uruchamiać się powoli. Na dysku SSD uruchamiają się w kilka sekund.

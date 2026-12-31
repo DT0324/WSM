@@ -102,6 +102,9 @@ int main() {
           !is_macos27_or_later("") && !is_macos27_or_later("x27"));
     // Building 27 from 26: the steps' order and the script's lines.
     CHECK(build_step_index("preflight") == 0 && build_step_index("finish") == static_cast<int>(build_steps().size()) - 1);
+    CHECK(build_script_command("wsm27", "") == "sudo -n bash ~/wsm27/wsm27-build.sh ");
+    CHECK(build_script_command("wsm27", "beta12") == "sudo -n env WSM27_KIT=beta12 bash ~/wsm27/wsm27-build.sh ");
+    CHECK(build_script_command("wsm27", "x; rm -rf /") == build_script_command("wsm27", ""));
     CHECK(build_step_index("laydown") > build_step_index("collections") && build_step_index("activate") < build_step_index("firstboot"));
     CHECK(build_step_index("nope") == -1);
     auto b = parse_build_output("x\nWSM27-BUILD: STARTED fetch\n", "fetch");

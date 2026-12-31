@@ -255,8 +255,10 @@ SetupAssistantAction recognize_setup_assistant(const uint8_t* rgb, int width, in
     }
 
     // Build a summed-area table once for O(1) rectangle averaging in Passes 2 & 3.
-    // Supports real guest displays up to 4096x4096 without 32-bit overflow (255 * 4096^2 < 2^32).
-    if (width >= 640 && height >= 480 && width <= 4096 && height <= 4096) {
+    // Unsigned sums may wrap on displays past 4096x4096: the difference of four corners is still
+    // exact, because one rectangle is far below 2^32. (4096 used to be the limit, so no setup screen was
+    // recognised at 4320x2430 and setup waited at 92 % for 4 hours, #319.)
+    if (width >= 640 && height >= 480 && width <= 8192 && height <= 8192) {
         const size_t sw = static_cast<size_t>(width) + 1;
         std::vector<uint32_t> sat(sw * (static_cast<size_t>(height) + 1) * 3, 0);
         for (int y = 0; y < height; ++y) {
