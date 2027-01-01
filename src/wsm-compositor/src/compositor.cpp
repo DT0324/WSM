@@ -67,6 +67,8 @@ struct WindowEntry {
     uint32_t pid = 0;
     std::string title;
     proto::WindowRect bounds{};
+    proto::WindowRect pending_bounds{};
+    bool has_pending_bounds = false;
     bool visible = true;
     bool focused = false;
     bool in_move = false;        // the user is dragging/sizing it (Windows modal move loop)
@@ -272,37 +274,39 @@ struct RootlessCompositor::Impl {
         return true;
     }
 
-    // Where the frame is drawn in the client area. Fullscreen: fitted and centred. Otherwise at
-    // its runtime size x UI scale, never stretched: while an edge is dragged the Windows window
-    // runs ahead of the runtime's, and stretching showed squashed content (or, cut from a
-    // stale rectangle, a strip of the macOS desktop). Left-edge drags align it to the right.
+    // Where the frame is drawn in the client area. Fullscreen / desktop mode: fitted and centred.
+    // Otherwise drawn at its uniform aspect-preserving scale (drawn_scale / frame_density), clipped
+    // to the client area without stretching or squashing. Left/top edge drags anchor right/bottom.
     WindowViewport frame_view(const WindowEntry& entry, int client_w, int client_h) {
-        const int sw = entry.surface_w ? static_cast<int>(entry.surface_w) : entry.bounds.width;
-        const int sh = entry.surface_h ? static_cast<int>(entry.surface_h) : entry.bounds.height;
-        // Desktop mode: the runtime's whole screen, scaled to fit the window and centred.
-        if (entry.scaled) return window_viewport(client_w, client_h, sw, sh, true);
-        if (entry.fullscreen || entry.bounds.width <= 0 || entry.bounds.height <= 0)
-            return window_viewport(client_w, client_h, sw, sh, entry.fullscreen);
-        const float k = drawn_scale.load();
-        const float d = std::max(0.25f, frame_density.load());
-        // The frame at its true size (pixels / density x UI scale), top-left aligned; parts of
-        // the window outside the runtime's screen stay empty instead of stretching the rest.
-        WindowViewport v{0, 0, entry.bounds.width * k, entry.bounds.height * k};
-        if (entry.surface_w && entry.surface_h) {
-            v.width = std::min(v.width, entry.surface_w / d * k);
-            v.height = std::min(v.height, entry.surface_h / d * k);
-        }
-        if (entry.anchor_right) v.x = std::max(0.0f, client_w - v.width);
-        if (entry.anchor_bottom) v.y = std::max(0.0f, client_h - v.height);
-        return v;
+        return compute_frame_layout(
+            client_w, client_h,
+            entry.bounds.width, entry.bounds.height,
+            entry.surface_w, entry.surface_h,
+            drawn_scale.load(), frame_density.load(),
+            entry.fullscreen, entry.scaled,
+            entry.anchor_right, entry.anchor_bottom
+        ).view;
     }
 
     void layout(WindowEntry& entry) {
         if (!entry.dcomp_visual || !entry.surface_w || !entry.surface_h) return;
         RECT client{}; GetClientRect(entry.hwnd, &client);
-        const auto view = frame_view(entry, client.right, client.bottom);
-        D2D_MATRIX_3X2_F transform{view.width / entry.surface_w, 0, 0, view.height / entry.surface_h, view.x, view.y};
+        const auto fl = compute_frame_layout(
+            client.right, client.bottom,
+            entry.bounds.width, entry.bounds.height,
+            entry.surface_w, entry.surface_h,
+            drawn_scale.load(), frame_density.load(),
+            entry.fullscreen, entry.scaled,
+            entry.anchor_right, entry.anchor_bottom
+        );
+        D2D_MATRIX_3X2_F transform{fl.scale_x, 0, 0, fl.scale_y, fl.view.x, fl.view.y};
         entry.dcomp_visual->SetTransform(transform);
+        if (fl.clip) {
+            D2D_RECT_F clip_rect{0.0f, 0.0f, fl.clip_right, fl.clip_bottom};
+            entry.dcomp_visual->SetClip(clip_rect);
+        } else {
+            entry.dcomp_visual->SetClip(static_cast<IDCompositionClip*>(nullptr));
+        }
         if ((entry.fullscreen || entry.scaled) && !entry.background_visual) {
             if (SUCCEEDED(dcomp_device->CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM,
                     DXGI_ALPHA_MODE_PREMULTIPLIED, &entry.background_surface))) {
@@ -449,8 +453,10 @@ struct RootlessCompositor::Impl {
             if (!MonitorFromRect(&entry.restored_rect, MONITOR_DEFAULTTONULL) &&
                 GetMonitorInfoW(MonitorFromWindow(entry.hwnd, MONITOR_DEFAULTTONEAREST), &m))
                 OffsetRect(&entry.restored_rect, m.rcWork.left - entry.restored_rect.left, m.rcWork.top - entry.restored_rect.top);
+            entry.applying = true;
             SetWindowPos(entry.hwnd, nullptr, entry.restored_rect.left, entry.restored_rect.top,
                 display.right - display.left, display.bottom - display.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
+            entry.applying = false;
         }
         layout(entry);
         SetForegroundWindow(entry.hwnd);
@@ -555,10 +561,16 @@ struct RootlessCompositor::Impl {
                 self->drawn_scale.store(self->ui_scale.load());
                 for (auto& [id, entry] : self->windows) {
                     if (!entry->hwnd) continue;
-                    if (!entry->in_move && !entry->fullscreen && !entry->scaled) {
+                    if (entry->in_move) {
+                        defer_rescale_if_moving(entry->in_move, entry->bounds, entry->pending_bounds, entry->has_pending_bounds);
+                        continue;
+                    }
+                    if (!entry->fullscreen && !entry->scaled) {
                         const auto display = self->display_rect(*entry);
+                        entry->applying = true;
                         SetWindowPos(entry->hwnd, nullptr, display.left, display.top, display.right - display.left,
                                      display.bottom - display.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                        entry->applying = false;
                     }
                     self->layout(*entry);
                 }
@@ -774,14 +786,45 @@ struct RootlessCompositor::Impl {
                     std::lock_guard<std::recursive_mutex> lock(self->mutex);
                     if (auto it = self->windows.find(wid); it != self->windows.end()) {
                         auto& e = *it->second;
-                        e.in_move = (msg == WM_ENTERSIZEMOVE);
-                        if (msg == WM_EXITSIZEMOVE && e.sizing_edge) {
+                        if (msg == WM_ENTERSIZEMOVE) {
+                            e.in_move = true;
+                            e.has_pending_bounds = false;
+                        } else if (e.sizing_edge != 0) {
                             ended_edge = e.sizing_edge;
                             e.sizing_edge = 0;
                             GetWindowRect(hwnd, &last);
+                            finish_size_move_sync(e.in_move, true, e.bounds, e.pending_bounds,
+                                                  e.has_pending_bounds, false, 0, 0);
                             // The next geometry update from the runtime (~100 ms) sets the final
                             // size and place: the runtime may have refused the size (fixed-size
                             // windows, minimum sizes). Snapping now would flash the old size.
+                        } else {
+                            RECT cur{};
+                            GetWindowRect(hwnd, &cur);
+                            const float k = self->drawn_scale.load();
+                            const bool preserve_origin = !e.fullscreen && !e.scaled && !e.menu && !IsIconic(hwnd);
+                            const bool need_sync = finish_size_move_sync(
+                                e.in_move, false, e.bounds, e.pending_bounds, e.has_pending_bounds,
+                                preserve_origin,
+                                static_cast<int32_t>(std::lround(cur.left / k)),
+                                static_cast<int32_t>(std::lround(cur.top / k)));
+                            if (need_sync) {
+                                const auto display = self->display_rect(e);
+                                const int cur_w = cur.right - cur.left;
+                                const int cur_h = cur.bottom - cur.top;
+                                const int target_w = display.right - display.left;
+                                const int target_h = display.bottom - display.top;
+                                if (!e.fullscreen && !e.scaled && (cur_w != target_w || cur_h != target_h)) {
+                                    e.applying = true;
+                                    SetWindowPos(hwnd, nullptr, 0, 0, target_w, target_h,
+                                                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE |
+                                                 SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+                                    e.applying = false;
+                                }
+                                e.anchor_right = false;
+                                e.anchor_bottom = false;
+                                self->layout(e);
+                            }
                         }
                     }
                 }
@@ -824,11 +867,16 @@ struct RootlessCompositor::Impl {
                 }
                 break;
             }
-            case WM_MOVE:
+            case WM_MOVE: {
+                bool forward_move = false;
                 { std::lock_guard<std::recursive_mutex> lock(self->mutex);
                   auto it = self->windows.find(wid);
-                  if (it != self->windows.end() && (it->second->fullscreen || it->second->sizing_edge)) return 0; }
-                if (self->callbacks.on_window_action) {
+                  if (it != self->windows.end()) {
+                      const auto& e = *it->second;
+                      forward_move = should_forward_move({e.applying, e.fullscreen, e.sizing_edge != 0,
+                                                          e.menu, e.scaled, IsIconic(hwnd) != FALSE});
+                  } }
+                if (forward_move && self->callbacks.on_window_action) {
                     proto::WindowActionEvent ev{};
                     ev.window_id = wid;
                     ev.action = static_cast<uint32_t>(proto::WindowActionKind::Move);
@@ -838,6 +886,7 @@ struct RootlessCompositor::Impl {
                     self->callbacks.on_window_action(ev);
                 }
                 break;
+            }
             case WM_SIZE: {
                 // Sizes Windows chose itself (Snap, Maximize, the window menu, Win+arrows) go
                 // to the runtime, which resizes the Mac window to match (#154). Not the
@@ -848,7 +897,8 @@ struct RootlessCompositor::Impl {
                   if (it != self->windows.end()) {
                       self->layout(*it->second);
                       const auto& e = *it->second;
-                      windows_size = !e.applying && !e.in_move && !e.fullscreen && !e.menu && wParam != SIZE_MINIMIZED;
+                      windows_size = should_forward_size({e.applying, e.in_move, e.fullscreen,
+                                                          e.menu, e.scaled, wParam == SIZE_MINIMIZED});
                   } }
                 if (windows_size && self->callbacks.on_window_action) {
                     proto::WindowActionEvent ev{};
@@ -1036,21 +1086,26 @@ struct RootlessCompositor::Impl {
                 SetWindowTextW(entry.hwnd, utf8_to_wide(title).c_str());
             }
             entry.visible = desc.visible != 0;
+            if (!apply_or_defer_bounds(entry.in_move, entry.bounds, entry.pending_bounds, entry.has_pending_bounds, desc.bounds)) {
+                if (!entry.visible) ShowWindow(entry.hwnd, SW_HIDE);
+                else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
+                return;
+            }
             RECT cur{};
             GetWindowRect(entry.hwnd, &cur);
-            entry.bounds = desc.bounds;
             const auto display = display_rect(entry);
             bool same = cur.left == display.left && cur.top == display.top &&
                         cur.right == display.right && cur.bottom == display.bottom;
             // Desktop mode: the user sizes and places that window; the runtime never moves it.
-            if (!same && !entry.in_move && !entry.fullscreen && !entry.scaled) {
+            if (!same && !entry.fullscreen && !entry.scaled) {
                 entry.applying = true;
                 SetWindowPos(entry.hwnd, nullptr, display.left, display.top,
                              display.right - display.left, display.bottom - display.top,
                              SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
                 entry.applying = false;
             }
-            if (!entry.in_move) { entry.anchor_right = false; entry.anchor_bottom = false; }   // an edge drag has settled
+            entry.anchor_right = false;
+            entry.anchor_bottom = false;   // an edge drag has settled
             layout(entry);
             if (!entry.visible) ShowWindow(entry.hwnd, SW_HIDE);
             else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);

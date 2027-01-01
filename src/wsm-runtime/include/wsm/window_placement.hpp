@@ -64,6 +64,9 @@ inline const Monitor* nearest_monitor(int x, int y, const std::vector<Monitor>& 
     return best;
 }
 
+// Windows parks a minimized window at (-32000, -32000); reject parked coordinates.
+inline bool valid_window_move_coords(int x, int y) noexcept { return x > -10000 && y > -10000; }
+
 // Where each app's window was last (Windows points), one "x y bundle" per line.
 inline std::map<std::string, std::pair<int, int>> load_places(std::istream& in) {
     std::map<std::string, std::pair<int, int>> places;

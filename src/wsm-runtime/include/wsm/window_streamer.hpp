@@ -12,6 +12,7 @@
 // Limits (honest): frame rate is bounded by screendump (~5-10 fps); windows that overlap
 // inside the runtime show whatever is on top there; the macOS menu bar is not mirrored yet.
 #include "wsm/compositor.hpp"
+#include "wsm/window_hit_test.hpp"
 #include "wsm/window_placement.hpp"
 #include "wsm/protocol.hpp"
 
@@ -128,8 +129,7 @@ private:
         uint64_t last_hash = 0;
         int64_t changed_ms = 0;   // last geometry change in the runtime
         int z = 0;                // stacking order in the runtime (higher = in front)
-        int min_x = 49, min_y = 26;   // macOS minimize ("yellow") button centre, client px
-        int zoom_x = 72, zoom_y = 26; // zoom ("green") button centre
+        TrafficLightButtons buttons{};
         bool created = false;
         int missing = 0;
         bool menubar_child = false;   // a menu opened from WSM's menu bar: placed under it
@@ -329,7 +329,7 @@ private:
     float hwheel_remainder_ = 0;  // the same for sideways scrolling
     int screen_w_ = 1920, screen_h_ = 1080;               // runtime screen, points
 
-    struct Frame { int w = 0, h = 0; std::vector<uint8_t> px; };
+    struct Frame { int w = 0, h = 0; double scale = 1.0; std::vector<uint8_t> px; };
     std::mutex frame_mu_;
     std::map<uint32_t, Frame> frames_by_win_;   // last presented pixels (BGRA) per window
 

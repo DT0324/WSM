@@ -2211,26 +2211,18 @@ void WindowStreamer::capture_loop() {
             frames_.fetch_add(1);
             if (diag_wait_.exchange(false)) diag_lat_ms_.store(now_ms() - last_input_ms_.load());
             // Find the yellow/green title-bar buttons (BGRA) in the top-left corner.
-            if (o.full || o.y0 < 56) {
-                long yx = 0, yy = 0, yn = 0, gx = 0, gy = 0, gn = 0;
-                for (int ry = 0; ry < std::min(o.ph, 56); ++ry)
-                    for (int rx = 0; rx < std::min(o.pw, 110); ++rx) {
-                        const uint8_t* q = &o.px[(static_cast<size_t>(ry) * o.pw + rx) * 4];
-                        if (q[3] < 200) continue;
-                        if (q[2] > 220 && q[1] > 150 && q[1] < 215 && q[0] < 110) { yx += rx; yy += ry; ++yn; }
-                        else if (q[1] > 160 && q[2] < 130 && q[0] < 130) { gx += rx; gy += ry; ++gn; }
-                    }
+            const TrafficLightScanResult scan =
+                scan_traffic_lights(o.px.data(), o.pw, o.ph, o.y0, o.full, o.scale);
+            if (scan.min_found || scan.zoom_found) {
                 std::lock_guard<std::mutex> lk2(mu_);
-                auto w = wins_.find(o.wid);
-                if (w != wins_.end()) {
-                    if (yn > 30) { w->second.min_x = static_cast<int>(yx / yn); w->second.min_y = static_cast<int>(yy / yn); }
-                    if (gn > 30) { w->second.zoom_x = static_cast<int>(gx / gn); w->second.zoom_y = static_cast<int>(gy / gn); }
+                if (auto w = wins_.find(o.wid); w != wins_.end()) {
+                    apply_traffic_light_scan(w->second.buttons, scan);
                 }
             }
             {
                 std::lock_guard<std::mutex> lk(frame_mu_);
                 Frame& fr = frames_by_win_[o.wid];
-                fr.w = o.pw; fr.h = o.ph; fr.px = o.px;
+                fr.w = o.pw; fr.h = o.ph; fr.scale = o.scale; fr.px = o.px;
             }
             last = std::move(o.px);
         }
@@ -2533,9 +2525,7 @@ int WindowStreamer::hit_caption(uint64_t window_id, int x, int y) {
     // macOS's yellow button minimizes the Windows window (in the runtime it would hide the
     // window in the Dock, which nobody can see); green toggles host fullscreen without
     // creating a hidden macOS Space. Red goes to the app and closes its window properly.
-    auto close_to = [&](int cx, int cy) { return (px - cx) * (px - cx) + (py - cy) * (py - cy) <= 81; };
-    if (close_to(g.min_x, g.min_y)) return 8;    // HTMINBUTTON
-    if (close_to(g.zoom_x, g.zoom_y)) return 9;  // HTMAXBUTTON: host fullscreen
+    if (const int button_ht = hit_traffic_light_button(px, py, f.scale, g.buttons)) return button_ht;
     if (y < 0 || y >= 52 || x < 80 || x >= g.w - 8) return 0;   // title band; traffic lights excluded
     // Top window-chrome strip: always draggable on Windows even over rich content such as
     // maps, photos or Tahoe Liquid Glass toolbars. Plain clicks still go to the app.
@@ -2839,13 +2829,13 @@ bool WindowStreamer::on_window_action(const proto::WindowActionEvent& ev) {
     if (ev.action == static_cast<uint32_t>(proto::WindowActionKind::Move)) {
         // Moved natively on Windows: the runtime window stays put; remember the new offset
         // so later geometry updates from the runtime keep the Windows position.
+        // Windows parks a minimized window at -32000, -32000.
+        if (!valid_window_move_coords(ev.arg1, ev.arg2)) return true;
         if (app_layer(g.layer)) {
             std::lock_guard<std::mutex> lk(mu_);
             if (!resize_window_) {
                 pid_offset_[g.pid] = {ev.arg1 - g.x, ev.arg2 - g.y};
-                // Windows parks a minimized window at -32000, -32000.
-                if (g.layer == 0 && !g.bundle.empty() && g.bundle.find_first_of(" \t\r\n") == std::string::npos &&
-                    ev.arg1 > -10000 && ev.arg2 > -10000) {
+                if (g.layer == 0 && !g.bundle.empty() && g.bundle.find_first_of(" \t\r\n") == std::string::npos) {
                     places_[g.bundle] = {ev.arg1, ev.arg2};
                     places_changed_ = true;
                 }

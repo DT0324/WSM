@@ -84,3 +84,10 @@ add_test(NAME wsm_event_log_tests COMMAND wsm_event_log_tests)
 add_executable(wsm_window_reporter_pipe_tests wsm_window_reporter_pipe_tests.cpp)
 target_include_directories(wsm_window_reporter_pipe_tests PRIVATE ../src/wsm-runtime/include)
 add_test(NAME wsm_window_reporter_pipe_tests COMMAND wsm_window_reporter_pipe_tests)
+
+add_executable(wsm_window_geometry_tests wsm_window_geometry_tests.cpp)
+target_include_directories(wsm_window_geometry_tests PRIVATE
+    ../src/wsm-compositor/include
+    ../src/wsm-runtime/include
+)
+add_test(NAME wsm_window_geometry_tests COMMAND wsm_window_geometry_tests)
