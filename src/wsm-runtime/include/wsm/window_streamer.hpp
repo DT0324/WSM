@@ -92,7 +92,7 @@ public:
     bool desktop_mode() const noexcept { return desktop_mode_.load(); }
     void set_desktop_mode(bool on);
     // Input method mode: false (default) detaches Windows IME and toggles macOS input sources on
-    // a standalone Shift tap; true lets the Windows host IME compose and paste text into macOS.
+    // a standalone Shift tap; true lets the Windows host IME compose and inject text into macOS.
     bool host_ime() const noexcept { return host_ime_.load(); }
     void set_host_ime(bool on);
     // Shows the desktop window again after the user closed it (opening an app does too).

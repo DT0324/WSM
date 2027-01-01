@@ -1,5 +1,6 @@
 #include "wsm/child_processes.hpp"
 #include "wsm/event_log.hpp"
+#include "wsm/ime_text.hpp"
 #include "wsm/window_streamer.hpp"
 #include "wsm/window_reporter_pipe.hpp"
 #include "wsm/setup_assistant.hpp"
@@ -2670,16 +2671,36 @@ void WindowStreamer::text_loop() {
             }
         }
         if (text.empty() || !watching_.load()) continue;
-        {
-            std::lock_guard<std::mutex> lk(clip_mu_);
-            last_clip_ = text;
-        }
-        if (quick("printf %s '" + b64_encode(text) + "' | base64 -D | LANG=en_US.UTF-8 pbcopy", nullptr, 5000) == 0) {
-            release_held_input(true);
-            queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
-            queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
-            queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
-            queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
+        const ImeInjectResult res = inject_ime_text(
+            text,
+            [this](const std::string& cmd, uint32_t timeout_ms, std::string& out) {
+                release_held_input(true);
+                return quick(cmd, &out, timeout_ms);
+            },
+            [this](const std::string& t, std::string& out) {
+                {
+                    std::lock_guard<std::mutex> lk(clip_mu_);
+                    last_clip_ = t;
+                }
+                int rc = quick("printf %s '" + b64_encode(t) + "' | base64 -D | LANG=en_US.UTF-8 pbcopy", &out, 5000);
+                if (rc == 0) {
+                    release_held_input(true);
+                    queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
+                    queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
+                    queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"v\"}}}");
+                    queue_events("E{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
+                }
+                return rc;
+            },
+            [this](int rc, const std::string& detail) {
+                wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows")
+                    << "Host IME Unicode injection failed (rc=" << rc << ", detail=" << detail
+                    << "); falling back to clipboard paste\n";
+            });
+        if (res.used_fallback && !res.succeeded) {
+            wsm::core::LogTo(root_, "window-stream.log", wsm::core::LogLevel::Warn, "windows")
+                << "Host IME clipboard fallback failed (rc=" << res.fallback_rc
+                << ", detail=" << res.fallback_detail << ")\n";
         }
     }
 }
