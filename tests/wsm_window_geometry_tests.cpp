@@ -671,6 +671,36 @@ bool test_cut4_fullscreen_layout_and_placement_guards() {
     CHECK(is_place_generation_current(3, 3));
     CHECK(is_place_generation_current(3, 0));
     CHECK(!is_place_generation_current(4, 3));
+
+    // Host fullscreen guest target is capped by monitor pixels / ui_scale.
+    {
+        const auto [fw_1x, fh_1x] = fullscreen_guest_size(1920, 1080, 30, 1920, 1080, 1.0f);
+        CHECK(fw_1x == 1920 && fh_1x == 1050);
+
+        const auto [fw_150, fh_150] = fullscreen_guest_size(2400, 1600, 30, 2400, 1600, 1.5f);
+        CHECK(fw_150 == 1600 && fh_150 == 1067);
+    }
+
+    // Oversized reopened windows (e.g. 2400x1570 saved on 150% DPI 2400x1600 monitor) clamp into work area.
+    {
+        const Area work_150{0, 0, 1600, 1018};
+        int ox = 0, oy = 0, ow = 0, oh = 0;
+        CHECK(compute_oversized_guest_fit(0, 30, 2400, 1570, 30, 2400, 1600, work_150, ox, oy, ow, oh));
+        CHECK(ow == 1600 && oh == 1018 && ox == 0 && oy == 30);
+
+        CHECK(!compute_oversized_guest_fit(100, 80, 1200, 800, 30, 2400, 1600, work_150, ox, oy, ow, oh));
+        CHECK(clamp_offset_y_to_work_top(30, -40, 0) == -30);
+        CHECK(clamp_offset_y_to_work_top(100, -40, 0) == -40);
+    }
+
+    // Dimmed / Liquid Glass green traffic light still scans cleanly.
+    {
+        const int pw = 120, ph = 60;
+        std::vector<uint8_t> buf(static_cast<size_t>(pw) * ph * 4, 0);
+        fill_bgra_circle(buf, pw, ph, 72, 26, 6, 40, 145, 50);
+        const TrafficLightScanResult res = scan_traffic_lights(buf.data(), pw, ph, 0, true, 1.0);
+        CHECK(res.zoom_found && std::abs(res.zoom_x - 72) <= 1 && std::abs(res.zoom_y - 26) <= 1);
+    }
     return true;
 }
 

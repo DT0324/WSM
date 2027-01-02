@@ -1358,6 +1358,7 @@ void WindowStreamer::apply_window_list(const std::string& list) {
     for (uint32_t wid : gone) {
         compositor_.destroy_window(kIdBase | wid);
         wins_.erase(wid);
+        work_fitted_.erase(wid);
     }
     for (auto& [wid, s] : seen) {
         auto it = wins_.find(wid);
@@ -1486,6 +1487,30 @@ void WindowStreamer::sync_host_window(GuestWin& g) {
             first = {p.first - g.x, p.second - g.y};
         } else first = first_offset(g.x, g.y, g.w, g.h, in_points(opening_monitor(), k));
         off = pid_offset_.emplace(g.pid, first).first;
+    }
+    if (app_layer(g.layer) && g.wid != kDesktopWid && !host_fullscreen_.count(g.wid) && !resize_window_) {
+        const float k = compositor_.ui_scale();
+        std::vector<Monitor> monitors;
+        for (const auto& m : monitors_now()) monitors.push_back(in_points(m, k));
+        const int hx = g.x + off->second.first;
+        const int hy = g.y + off->second.second;
+        const Monitor* mon = nearest_monitor(hx + g.w / 2, hy, monitors);
+        const Area work = mon ? mon->work : in_points(opening_monitor(), k).work;
+        off->second.second = clamp_offset_y_to_work_top(g.y, off->second.second, work.top);
+        if (g.layer == 0 && !work_fitted_.count(g.wid)) {
+            const int top_limit = menubar_h_ > 0 ? menubar_h_ : 30;
+            int tx = 0, ty = 0, tw = 0, th = 0;
+            if (compute_oversized_guest_fit(g.x, g.y, g.w, g.h, top_limit, screen_w_, screen_h_, work, tx, ty, tw, th)) {
+                work_fitted_.insert(g.wid);
+                const auto host_pos = keep_inside(g.x + off->second.first, g.y + off->second.second, tw, th, work);
+                Place fit;
+                fit.wid = g.wid;
+                fit.x = tx; fit.y = ty; fit.w = tw; fit.h = th;
+                fit.has_host = true;
+                fit.host_x = host_pos.first; fit.host_y = host_pos.second;
+                enqueue_place_locked(fit);
+            }
+        }
     }
     proto::WindowDescriptor d{};
     d.window_id = kIdBase | g.wid;
@@ -2894,17 +2919,19 @@ void WindowStreamer::set_host_fullscreen(const GuestWin& g, bool on) {
     p.wid = g.wid;
     p.has_host = true;
     if (on) {
-        // Fill the runtime's screen below its menu bar, shown 1:1 on the monitor. Menus and
-        // sheets of the app then open where the monitor shows them.
+        // Fill the runtime's screen below its menu bar, capped to the Windows monitor in points
+        // so high-DPI scaling never pushes the guest window past the physical screen.
         int l = 0, t = 0, r = 0, b = 0;
         const float k = compositor_.ui_scale();
-        if (compositor_.window_screen_rect(id, l, t, r, b)) { p.host_x = std::lround(l / k); p.host_y = std::lround(t / k); }
+        const bool have_rect = compositor_.window_screen_rect(id, l, t, r, b);
+        if (have_rect) { p.host_x = std::lround(l / k); p.host_y = std::lround(t / k); }
         std::lock_guard<std::mutex> lk(mu_);
         if (host_fullscreen_.count(g.wid)) return;
         const auto off = pid_offset_.count(g.pid) ? pid_offset_[g.pid] : std::make_pair(0, 0);
         host_fullscreen_[g.wid] = {g.x, g.y, g.w, g.h, g.x + off.first, g.y + off.second};
         const int top = menubar_h_ > 0 ? menubar_h_ : 30;
-        p.x = 0; p.y = top; p.w = screen_w_; p.h = screen_h_ - top;
+        const auto [fw, fh] = fullscreen_guest_size(screen_w_, screen_h_, top, have_rect ? (r - l) : 0, have_rect ? (b - t) : 0, k);
+        p.x = 0; p.y = top; p.w = fw; p.h = fh;
     } else {
         std::lock_guard<std::mutex> lk(mu_);
         auto it = host_fullscreen_.find(g.wid);
@@ -2917,15 +2944,12 @@ void WindowStreamer::set_host_fullscreen(const GuestWin& g, bool on) {
     request_place(p);
 }
 
-void WindowStreamer::request_place(const Place& p) {
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        Place queued = p;
-        queued.gen = ++place_gen_[p.wid];
-        place_req_[p.wid] = queued;
-        if (place_busy_) return;
-        place_busy_ = true;
-    }
+void WindowStreamer::enqueue_place_locked(const Place& p) {
+    Place queued = p;
+    queued.gen = ++place_gen_[p.wid];
+    place_req_[p.wid] = queued;
+    if (place_busy_) return;
+    place_busy_ = true;
     std::thread([this] {
         for (;;) {
             // Windows sends a few sizes in a row (Snap animates): act on the last one.
@@ -2940,6 +2964,11 @@ void WindowStreamer::request_place(const Place& p) {
             drag_place(next);
         }
     }).detach();
+}
+
+void WindowStreamer::request_place(const Place& p) {
+    std::lock_guard<std::mutex> lk(mu_);
+    enqueue_place_locked(p);
 }
 
 void WindowStreamer::drag_place(const Place& p) {
@@ -3130,19 +3159,21 @@ void WindowStreamer::leave_native_fullscreen() {
             }
             bool already_host_fs = false;
             Place p;
+            int l = 0, t = 0, r = 0, b = 0;
+            const float k = compositor_.ui_scale();
+            const bool have_rect = compositor_.window_screen_rect(id, l, t, r, b);
             {
                 std::lock_guard<std::mutex> lk(mu_);
                 already_host_fs = host_fullscreen_.count(target_wid) != 0;
                 if (already_host_fs) {
                     const int top = menubar_h_ > 0 ? menubar_h_ : 30;
+                    const auto [fw, fh] = fullscreen_guest_size(screen_w_, screen_h_, top, have_rect ? (r - l) : 0, have_rect ? (b - t) : 0, k);
                     p.wid = target_wid;
-                    p.x = 0; p.y = top; p.w = screen_w_; p.h = screen_h_ - top;
+                    p.x = 0; p.y = top; p.w = fw; p.h = fh;
                 }
             }
             if (already_host_fs) {
-                int l = 0, t = 0, r = 0, b = 0;
-                const float k = compositor_.ui_scale();
-                if (compositor_.window_screen_rect(id, l, t, r, b)) {
+                if (have_rect) {
                     p.has_host = true;
                     p.host_x = std::lround(l / k);
                     p.host_y = std::lround(t / k);

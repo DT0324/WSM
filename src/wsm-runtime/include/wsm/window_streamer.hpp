@@ -266,8 +266,10 @@ private:
     };
     std::map<uint32_t, Place> place_req_;   // newest request per window (mu_)
     std::map<uint32_t, uint64_t> place_gen_; // latest placement generation per window (mu_)
+    std::set<uint32_t> work_fitted_;       // oversized reopened windows clamped once to host work area (mu_)
     bool place_busy_ = false;              // (mu_)
     void request_place(const Place& p);
+    void enqueue_place_locked(const Place& p);
     void drag_place(const Place& p);
     struct SavedFrame { int x = 0, y = 0, w = 0, h = 0, host_x = 0, host_y = 0; };
     std::map<uint32_t, SavedFrame> host_fullscreen_;   // windows in WSM fullscreen: frame before (mu_)

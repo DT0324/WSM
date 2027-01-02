@@ -67,7 +67,8 @@ inline TrafficLightScanResult scan_traffic_lights(
                 yx += rx;
                 yy += ry;
                 ++yn;
-            } else if (q[1] > 160 && q[2] < 130 && q[0] < 130) {
+            } else if ((q[1] > 160 && q[2] < 130 && q[0] < 130) ||
+                       (q[1] > 130 && q[1] >= q[2] + 45 && q[1] >= q[0] + 45)) {
                 gx += rx;
                 gy += ry;
                 ++gn;

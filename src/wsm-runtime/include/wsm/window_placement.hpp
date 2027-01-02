@@ -2,6 +2,7 @@
 // Where Mac app windows open when the PC has more than one monitor, and which ones were left on a
 // monitor that is gone. Plain geometry (no Windows calls), so the tests can cover every layout.
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <istream>
 #include <map>
@@ -79,6 +80,44 @@ inline bool is_native_fullscreen_rect(int x, int y, int w, int h, int screen_w, 
 
 inline bool is_place_generation_current(unsigned long long active_gen, unsigned long long request_gen) noexcept {
     return request_gen == 0 || active_gen == request_gen;
+}
+
+// Cap host-fullscreen guest dimensions to the host monitor size in runtime points so high-DPI
+// Windows scaling (e.g. 150%) never expands the guest window past the physical screen or leaves
+// macOS remembering an oversized window after exit or reopen.
+inline std::pair<int, int> fullscreen_guest_size(int screen_w, int screen_h, int top,
+                                                 int host_w_px, int host_h_px, float ui_scale) noexcept {
+    const int avail_h = std::max(1, screen_h - top);
+    int w = std::max(1, screen_w);
+    int h = avail_h;
+    if (host_w_px > 0 && host_h_px > 0) {
+        const float k = std::max(0.25f, ui_scale);
+        const int host_w_pt = std::max(1, static_cast<int>(std::lround(host_w_px / k)));
+        const int host_h_pt = std::max(1, static_cast<int>(std::lround(host_h_px / k)));
+        w = std::min(w, host_w_pt);
+        h = std::min(h, host_h_pt);
+    }
+    return {w, h};
+}
+
+// Clamp an oversized non-fullscreen guest window to fit inside the Windows monitor work area
+// (in runtime points) so reopened windows remain reachable and resizable on the host screen.
+inline bool compute_oversized_guest_fit(int gx, int gy, int gw, int gh, int top_limit,
+                                        int screen_w, int screen_h, const Area& work,
+                                        int& out_x, int& out_y, int& out_w, int& out_h) noexcept {
+    const int max_w = std::min(std::max(1, screen_w), std::max(1, work.right - work.left));
+    const int max_h = std::min(std::max(1, screen_h - top_limit), std::max(1, work.bottom - work.top));
+    if (gw <= max_w + 4 && gh <= max_h + 4) return false;
+    out_w = std::min(gw, max_w);
+    out_h = std::min(gh, max_h);
+    out_x = std::clamp(gx, 0, std::max(0, screen_w - out_w));
+    out_y = std::clamp(gy, top_limit, std::max(top_limit, screen_h - out_h));
+    return true;
+}
+
+// Keep an app window's top edge below the monitor's work-area top so its title bar stays reachable.
+inline int clamp_offset_y_to_work_top(int guest_y, int offset_y, int work_top) noexcept {
+    return (guest_y + offset_y < work_top) ? (work_top - guest_y) : offset_y;
 }
 
 // Where each app's window was last (Windows points), one "x y bundle" per line.
