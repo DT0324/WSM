@@ -67,6 +67,20 @@ inline const Monitor* nearest_monitor(int x, int y, const std::vector<Monitor>& 
 // Windows parks a minimized window at (-32000, -32000); reject parked coordinates.
 inline bool valid_window_move_coords(int x, int y) noexcept { return x > -10000 && y > -10000; }
 
+// Consistent >2 pt tolerance across all four edges when dragging a guest window to target bounds.
+inline bool should_drag_edge(int current, int target, bool grow, bool is_start_edge) noexcept {
+    if (std::abs(current - target) <= 2) return false;
+    return is_start_edge ? ((target < current) == grow) : ((target > current) == grow);
+}
+
+inline bool is_native_fullscreen_rect(int x, int y, int w, int h, int screen_w, int screen_h) noexcept {
+    return screen_w > 0 && screen_h > 0 && x == 0 && y == 0 && w >= screen_w && h >= screen_h;
+}
+
+inline bool is_place_generation_current(unsigned long long active_gen, unsigned long long request_gen) noexcept {
+    return request_gen == 0 || active_gen == request_gen;
+}
+
 // Where each app's window was last (Windows points), one "x y bundle" per line.
 inline std::map<std::string, std::pair<int, int>> load_places(std::istream& in) {
     std::map<std::string, std::pair<int, int>> places;

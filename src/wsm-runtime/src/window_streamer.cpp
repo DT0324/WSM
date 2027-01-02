@@ -2630,7 +2630,7 @@ void WindowStreamer::fit_offscreen_windows() {
             if (wid == kMenuBarWid) continue;
             all.push_back({w.x, w.y, w.w, w.h, w.z});
             // One app window only: its Windows position is kept through the app's offset.
-            if (w.layer != 0 || fitted_.count(wid) || per_pid[w.pid] != 1 || now_ms() - w.changed_ms < 800) continue;
+            if (w.layer != 0 || fitted_.count(wid) || host_fullscreen_.count(wid) || per_pid[w.pid] != 1 || now_ms() - w.changed_ms < 800) continue;
             if (w.h > sh - top_limit || w.w > sw || w.y + w.h <= sh) continue;
             todo.push_back({wid, w.pid, w.x, w.y, w.w, w.h, w.z});
         }
@@ -2920,7 +2920,9 @@ void WindowStreamer::set_host_fullscreen(const GuestWin& g, bool on) {
 void WindowStreamer::request_place(const Place& p) {
     {
         std::lock_guard<std::mutex> lk(mu_);
-        place_req_[p.wid] = p;
+        Place queued = p;
+        queued.gen = ++place_gen_[p.wid];
+        place_req_[p.wid] = queued;
         if (place_busy_) return;
         place_busy_ = true;
     }
@@ -2949,11 +2951,17 @@ void WindowStreamer::drag_place(const Place& p) {
         if (i == 39) return;
         Sleep(50);
     }
+    auto stale = [&]() {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = place_gen_.find(p.wid);
+        return it != place_gen_.end() && !is_place_generation_current(it->second, p.gen);
+    };
     GuestWin g;
     int sw = 0, sh = 0;
     std::pair<int, int> off{0, 0};
     {
         std::lock_guard<std::mutex> lk(mu_);
+        if (auto pg = place_gen_.find(p.wid); pg != place_gen_.end() && !is_place_generation_current(pg->second, p.gen)) return;
         auto it = wins_.find(p.wid);
         if (it == wins_.end() || resize_window_) return;
         g = it->second;
@@ -2971,6 +2979,7 @@ void WindowStreamer::drag_place(const Place& p) {
     };
     auto wait_for = [&](auto done) {
         for (int i = 0; i < 30; ++i) {
+            if (stale()) return false;
             Sleep(50);
             GuestWin c;
             if (!current(c)) return false;
@@ -3038,35 +3047,37 @@ void WindowStreamer::drag_place(const Place& p) {
     };
     // Edges that grow the window first, then those that shrink it: the app's minimum size is
     // never hit on the way, and the target lies on the screen.
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 2 && !stale(); ++pass) {
         const bool grow = pass == 0;
-        if (g.x != p.x && (p.x < g.x) == grow) {
+        if (!stale() && should_drag_edge(g.x, p.x, grow, true)) {
             if (auto y = free_on_edge(g.x, -1, g.y, g.y + g.h)) {
                 edge_drag(g.x, *y, p.x, *y);
                 wait_for([&](const GuestWin& c) { return std::abs(c.x - p.x) <= 2; });
             }
         }
-        if (g.y != p.y && (p.y < g.y) == grow) {
+        if (!stale() && should_drag_edge(g.y, p.y, grow, true)) {
             if (auto x = free_on_edge(-1, g.y, g.x, g.x + g.w)) {
                 edge_drag(*x, g.y, *x, p.y);
                 wait_for([&](const GuestWin& c) { return std::abs(c.y - p.y) <= 2; });
             }
         }
-        if (std::abs(g.x + g.w - tr) > 2 && (tr > g.x + g.w) == grow) {
+        if (!stale() && should_drag_edge(g.x + g.w, tr, grow, false)) {
             if (auto y = free_on_edge(g.x + g.w - 1, -1, g.y, g.y + g.h)) {
                 edge_drag(g.x + g.w - 1, *y, tr - 1, *y);
                 wait_for([&](const GuestWin& c) { return std::abs(c.x + c.w - tr) <= 2; });
             }
         }
-        if (std::abs(g.y + g.h - tb) > 2 && (tb > g.y + g.h) == grow) {
+        if (!stale() && should_drag_edge(g.y + g.h, tb, grow, false)) {
             if (auto x = free_on_edge(-1, g.y + g.h - 1, g.x, g.x + g.w)) {
                 edge_drag(*x, g.y + g.h - 1, *x, tb - 1);
                 wait_for([&](const GuestWin& c) { return std::abs(c.y + c.h - tb) <= 2; });
             }
         }
     }
+    if (stale()) return;
     last_press_ms_ = now_ms();   // fast frames while the app redraws
     std::lock_guard<std::mutex> lk(mu_);
+    if (auto pg = place_gen_.find(p.wid); pg != place_gen_.end() && !is_place_generation_current(pg->second, p.gen)) return;
     auto it = wins_.find(p.wid);
     if (it == wins_.end()) return;
     // Wherever macOS let it go (minimum sizes, the screen's edge): the Windows window keeps its
@@ -3084,12 +3095,13 @@ void WindowStreamer::leave_native_fullscreen() {
         it = now_ms() - it->second.first > 60000 ? native_fs_.erase(it) : std::next(it);
     for (const auto& [wid, g] : wins_) {
         if (wid == kMenuBarWid || g.layer != 0 || g.bundle.empty() || g.bundle == "com.apple.finder") continue;
-        if (g.x != 0 || g.y != 0 || g.w < screen_w_ || g.h < screen_h_ || host_fullscreen_.count(wid)) continue;
+        if (!is_native_fullscreen_rect(g.x, g.y, g.w, g.h, screen_w_, screen_h_)) continue;
         auto& [last, tries] = native_fs_[g.pid];
         if (tries >= 3 || now_ms() - last < 6000) continue;
         last = now_ms(); ++tries;
-        const uint64_t id = kIdBase | wid;
-        std::thread([this, id] {
+        const uint32_t target_wid = wid;
+        const uint64_t id = kIdBase | target_wid;
+        std::thread([this, id, target_wid] {
             // Control+Command+F: the app is frontmost in its full-screen Space.
             queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"ctrl\"}}}");
             queue_events("E{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"meta_l\"}}}");
@@ -3104,7 +3116,7 @@ void WindowStreamer::leave_native_fullscreen() {
                 GuestWin g;
                 if (!lookup(id, g)) return;
                 std::lock_guard<std::mutex> lk(mu_);
-                if (g.x != 0 || g.y != 0 || g.w < screen_w_ || g.h < screen_h_) break;
+                if (!is_native_fullscreen_rect(g.x, g.y, g.w, g.h, screen_w_, screen_h_)) break;
                 if (i == 39) return;
             }
             // Drags during the animation are ignored: wait until the frame has been still.
@@ -3116,7 +3128,29 @@ void WindowStreamer::leave_native_fullscreen() {
                 if (!lookup(id, g)) return;
                 if (g.x != last.x || g.y != last.y || g.w != last.w || g.h != last.h) { last = g; still_since = now_ms(); }
             }
-            compositor_.set_fullscreen(id, true);
+            bool already_host_fs = false;
+            Place p;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                already_host_fs = host_fullscreen_.count(target_wid) != 0;
+                if (already_host_fs) {
+                    const int top = menubar_h_ > 0 ? menubar_h_ : 30;
+                    p.wid = target_wid;
+                    p.x = 0; p.y = top; p.w = screen_w_; p.h = screen_h_ - top;
+                }
+            }
+            if (already_host_fs) {
+                int l = 0, t = 0, r = 0, b = 0;
+                const float k = compositor_.ui_scale();
+                if (compositor_.window_screen_rect(id, l, t, r, b)) {
+                    p.has_host = true;
+                    p.host_x = std::lround(l / k);
+                    p.host_y = std::lround(t / k);
+                }
+                request_place(p);
+            } else {
+                compositor_.set_fullscreen(id, true);
+            }
         }).detach();
     }
 }

@@ -644,6 +644,36 @@ bool test_cut3_hit_traffic_light_button() {
     return true;
 }
 
+bool test_cut4_fullscreen_layout_and_placement_guards() {
+    // Steady-state fullscreen and desktop mode updates skip redundant DComp commits.
+    CHECK(!should_layout_on_update(false, false, true, false));
+    CHECK(!should_layout_on_update(false, false, false, true));
+    CHECK(should_layout_on_update(false, true, true, false));
+    CHECK(should_layout_on_update(true, false, true, false));
+    CHECK(should_layout_on_update(false, false, false, false));
+
+    // Start edges (left/top) share the >2 pt tolerance with end edges (right/bottom).
+    CHECK(!should_drag_edge(30, 30, true, true));
+    CHECK(!should_drag_edge(30, 28, true, true));
+    CHECK(should_drag_edge(30, 27, true, true));
+    CHECK(!should_drag_edge(30, 27, false, true));
+    CHECK(should_drag_edge(24, 30, false, true));
+    CHECK(!should_drag_edge(2400, 2398, true, false));
+    CHECK(should_drag_edge(2390, 2400, true, false));
+    CHECK(should_drag_edge(2400, 2390, false, false));
+
+    // Native macOS Space fullscreen fills (0, 0, screen_w, screen_h), unlike WSM's host fullscreen (y >= top).
+    CHECK(is_native_fullscreen_rect(0, 0, 2400, 1600, 2400, 1600));
+    CHECK(!is_native_fullscreen_rect(0, 30, 2400, 1570, 2400, 1600));
+    CHECK(!is_native_fullscreen_rect(0, 0, 1920, 1080, 2400, 1600));
+
+    // Stale placement generations abort cleanly once a newer request supersedes them.
+    CHECK(is_place_generation_current(3, 3));
+    CHECK(is_place_generation_current(3, 0));
+    CHECK(!is_place_generation_current(4, 3));
+    return true;
+}
+
 void run_case(const char* name, bool (*fn)()) {
     ++g_cases_total;
     const int before_checks = g_checks;
@@ -674,6 +704,7 @@ int main() {
     run_case("cut3_scan_traffic_lights_2x_hidpi", test_cut3_scan_traffic_lights_2x_hidpi);
     run_case("cut3_apply_traffic_light_scan_partial", test_cut3_apply_traffic_light_scan_partial);
     run_case("cut3_hit_traffic_light_button", test_cut3_hit_traffic_light_button);
+    run_case("cut4_fullscreen_layout_and_placement_guards", test_cut4_fullscreen_layout_and_placement_guards);
 
     std::printf("Summary: %d/%d test cases passed (%d assertions, %d failures).\n",
                 g_cases_passed, g_cases_total, g_checks, g_failures);

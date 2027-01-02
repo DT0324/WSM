@@ -262,8 +262,10 @@ private:
         int x = 0, y = 0, w = 0, h = 0;      // target in runtime points
         bool has_host = false;               // Windows window origin to keep (points), else where it is now
         int host_x = 0, host_y = 0;
+        uint64_t gen = 0;
     };
     std::map<uint32_t, Place> place_req_;   // newest request per window (mu_)
+    std::map<uint32_t, uint64_t> place_gen_; // latest placement generation per window (mu_)
     bool place_busy_ = false;              // (mu_)
     void request_place(const Place& p);
     void drag_place(const Place& p);

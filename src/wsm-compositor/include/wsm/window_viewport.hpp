@@ -41,6 +41,9 @@ struct SizeGuardState {
 inline bool should_forward_size(const SizeGuardState& state) noexcept {
     return !state.applying && !state.in_move && !state.fullscreen && !state.menu && !state.scaled && !state.minimized;
 }
+inline bool should_layout_on_update(bool window_resized, bool bounds_changed, bool fullscreen, bool scaled) noexcept {
+    return window_resized || bounds_changed || (!fullscreen && !scaled);
+}
 struct FrameLayout {
     WindowViewport view{};
     float scale_x = 1.0f;

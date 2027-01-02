@@ -439,22 +439,25 @@ struct RootlessCompositor::Impl {
             MONITORINFO monitor{sizeof(monitor)};
             if (!GetMonitorInfoW(MonitorFromWindow(entry.hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
             entry.fullscreen = true;
+            entry.applying = true;
             SetWindowLongPtrW(entry.hwnd, GWL_STYLE, (entry.restored_style & ~(WS_CAPTION | WS_THICKFRAME | WS_BORDER)) | WS_POPUP);
             SetWindowPos(entry.hwnd, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
                 monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top,
                 SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+            entry.applying = false;
         } else {
             entry.fullscreen = false;
             SetWindowLongPtrW(entry.hwnd, GWL_STYLE, entry.restored_style);
-            // Desktop mode: back to the size the user gave the window.
-            const auto display = entry.scaled ? entry.restored_rect : display_rect(entry);
+            // Restore the pre-fullscreen window rect directly; guest bounds are still fullscreen-sized
+            // until drag_place shrinks the guest window back, which would otherwise flash oversized at >100% DPI.
+            RECT display = entry.restored_rect;
             // The monitor it was on may be gone since.
             MONITORINFO m{sizeof(m)};
-            if (!MonitorFromRect(&entry.restored_rect, MONITOR_DEFAULTTONULL) &&
+            if (!MonitorFromRect(&display, MONITOR_DEFAULTTONULL) &&
                 GetMonitorInfoW(MonitorFromWindow(entry.hwnd, MONITOR_DEFAULTTONEAREST), &m))
-                OffsetRect(&entry.restored_rect, m.rcWork.left - entry.restored_rect.left, m.rcWork.top - entry.restored_rect.top);
+                OffsetRect(&display, m.rcWork.left - display.left, m.rcWork.top - display.top);
             entry.applying = true;
-            SetWindowPos(entry.hwnd, nullptr, entry.restored_rect.left, entry.restored_rect.top,
+            SetWindowPos(entry.hwnd, nullptr, display.left, display.top,
                 display.right - display.left, display.bottom - display.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
             entry.applying = false;
         }
@@ -1086,18 +1089,22 @@ struct RootlessCompositor::Impl {
                 SetWindowTextW(entry.hwnd, utf8_to_wide(title).c_str());
             }
             entry.visible = desc.visible != 0;
+            const proto::WindowRect prev_bounds = entry.bounds;
             if (!apply_or_defer_bounds(entry.in_move, entry.bounds, entry.pending_bounds, entry.has_pending_bounds, desc.bounds)) {
                 if (!entry.visible) ShowWindow(entry.hwnd, SW_HIDE);
                 else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
                 return;
             }
+            const bool bounds_changed = prev_bounds.x != entry.bounds.x || prev_bounds.y != entry.bounds.y ||
+                                        prev_bounds.width != entry.bounds.width || prev_bounds.height != entry.bounds.height;
             RECT cur{};
             GetWindowRect(entry.hwnd, &cur);
             const auto display = display_rect(entry);
             bool same = cur.left == display.left && cur.top == display.top &&
                         cur.right == display.right && cur.bottom == display.bottom;
             // Desktop mode: the user sizes and places that window; the runtime never moves it.
-            if (!same && !entry.fullscreen && !entry.scaled) {
+            const bool moved_host = !same && !entry.fullscreen && !entry.scaled;
+            if (moved_host) {
                 entry.applying = true;
                 SetWindowPos(entry.hwnd, nullptr, display.left, display.top,
                              display.right - display.left, display.bottom - display.top,
@@ -1106,7 +1113,7 @@ struct RootlessCompositor::Impl {
             }
             entry.anchor_right = false;
             entry.anchor_bottom = false;   // an edge drag has settled
-            layout(entry);
+            if (should_layout_on_update(moved_host, bounds_changed, entry.fullscreen, entry.scaled)) layout(entry);
             if (!entry.visible) ShowWindow(entry.hwnd, SW_HIDE);
             else if (!IsWindowVisible(entry.hwnd)) ShowWindow(entry.hwnd, SW_SHOWNOACTIVATE);
         }
